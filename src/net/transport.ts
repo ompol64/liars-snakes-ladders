@@ -69,6 +69,17 @@ export class LocalTransport implements GameTransport {
   }
 
   private scheduleBots() {
+    if (this.server.phase === "RESOLVING" || this.server.phase === "GAME_OVER") {
+      for (const p of this.server.players) {
+        if (!this.isBot(p.id)) continue;
+        if (Math.random() > 0.35) continue;
+        const emojis = ["🧢","💀","🔥","😂"];
+        const t = setTimeout(() => {
+          this.emit({ type: "REACTION_BROADCAST", fromId: p.id, targetId: this.server.turn.playerId, emoji: emojis[Math.floor(Math.random()*emojis.length)], id: Math.random().toString(36).slice(2) });
+        }, botDelayMs());
+        this.botTimers.push(t);
+      }
+    }
     // bot rolling/declaring on bot turn
     const turn = this.server.turn;
     if (this.server.phase === "ROLLING" && this.isBot(turn.playerId)) {
@@ -202,6 +213,9 @@ export class LocalTransport implements GameTransport {
           this.server = passChallenge(this.server, this.localPlayerId);
           this.checkResolve();
         }
+        break;
+      case "SEND_REACTION":
+        this.emit({ type: "REACTION_BROADCAST", fromId: this.localPlayerId, targetId: ev.targetPlayerId, emoji: ev.emoji, id: Math.random().toString(36).slice(2) });
         break;
     }
     this.broadcast();

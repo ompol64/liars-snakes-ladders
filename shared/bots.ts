@@ -1,9 +1,9 @@
 import type { BotPersona } from "./types.ts";
 
 export const BOT_PRESETS = {
-  greedy: { name: "Greedy Greg", bluffRate: 0.45, capRate: 0.2 },
-  paranoid: { name: "Paranoid Priya", bluffRate: 0.15, capRate: 0.5 },
-  chaos: { name: "Chaos Kai", bluffRate: 0.5, capRate: 0.5 },
+  greedy: { name: "Greedy Greg", bluffRate: 0.45, capRate: 0.15 },
+  paranoid: { name: "Paranoid Priya", bluffRate: 0.15, capRate: 0.32 },
+  chaos: { name: "Chaos Kai", bluffRate: 0.5, capRate: 0.30 },
 };
 
 export function botDelayMs(): number {
@@ -11,9 +11,9 @@ export function botDelayMs(): number {
 }
 
 const QUIPS: Record<BotPersona, string[]> = {
-  greedy: ["Easy money.", "I smell a ladder."],
-  paranoid: ["I'm watching you.", "Cap! maybe."],
-  chaos: ["Chaos reigns.", "Reverse psychology."],
+  greedy: ["Easy money.", "I smell a ladder.", "Trust me.", "All in."],
+  paranoid: ["I'm watching you.", "Cap! maybe.", "Hmm suspicious.", "Eyes open."],
+  chaos: ["Chaos reigns.", "Reverse psychology.", "Why not?", "Surprise!"],
 };
 
 export function pickBotQuip(persona: BotPersona): string {
@@ -25,7 +25,6 @@ export function botDecideClaim(persona: BotPersona, honest: number, canReachLadd
   const r = Math.random();
   const bluffRate = BOT_PRESETS[persona].bluffRate;
   if (r < bluffRate && canReachLadder) {
-    // bluff a 6 or ladder-reaching number
     return 6;
   }
   return honest;
