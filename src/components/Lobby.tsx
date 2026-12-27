@@ -1,0 +1,56 @@
+import type { BoardSize, TurnSpeed, BotPersona } from "../../shared/types.ts";
+
+interface Props {
+  boardSize: BoardSize;
+  turnSpeed: TurnSpeed;
+  players: { id: string; name: string; avatarColor: string; isBot: boolean; botPersona?: BotPersona }[];
+  onUpdateSettings: (bs: BoardSize, ts: TurnSpeed) => void;
+  onAddBot: (p: BotPersona) => void;
+  onRemovePlayer: (id: string) => void;
+  onStart: () => void;
+  onPlayVsBots: () => void;
+}
+
+export default function Lobby(props: Props) {
+  const { boardSize, turnSpeed, players, onUpdateSettings, onAddBot, onRemovePlayer, onStart, onPlayVsBots } = props;
+  return (
+    <div className="flex flex-col gap-4 p-4 w-full max-w-md mx-auto">
+      <div className="text-center">
+        <span className="inline-block px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold">CAP OR CLIMB</span>
+        <h1 className="text-2xl font-black text-white mt-2">Liar's Snakes & Ladders</h1>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => onUpdateSettings(64, turnSpeed)} className={`p-3 rounded-xl border ${boardSize===64?"border-amber-400 bg-amber-400/10":"border-white/10"}`}>64 Blitz (8x8)</button>
+        <button onClick={() => onUpdateSettings(100, turnSpeed)} className={`p-3 rounded-xl border ${boardSize===100?"border-amber-400 bg-amber-400/10":"border-white/10"}`}>100 Classic</button>
+        <button onClick={() => onUpdateSettings(boardSize, "fast")} className={`p-3 rounded-xl border ${turnSpeed==="fast"?"border-cyan-400 bg-cyan-400/10":"border-white/10"}`}>Fast</button>
+        <button onClick={() => onUpdateSettings(boardSize, "relaxed")} className={`p-3 rounded-xl border ${turnSpeed==="relaxed"?"border-cyan-400 bg-cyan-400/10":"border-white/10"}`}>Relaxed</button>
+      </div>
+      <div className="flex flex-col gap-2">
+        {players.map(p => (
+          <div key={p.id} className="flex items-center gap-2 p-2 rounded-lg bg-white/5">
+            <span className="w-3 h-3 rounded-full" style={{ background: p.avatarColor }} />
+            <span className="flex-1 text-white text-sm">{p.name}</span>
+            {p.isBot && p.botPersona && <span className="text-xs text-white/50">{p.botPersona}</span>}
+            {p.isBot && players.length > 2 && (
+              <button onClick={() => onRemovePlayer(p.id)} className="text-red-400 text-xs">remove</button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {(["greedy","paranoid","chaos"] as BotPersona[]).map(persona => (
+          <button key={persona} onClick={() => onAddBot(persona)} disabled={players.length >= 6}
+            className="px-3 py-1 rounded-full bg-white/10 text-white text-xs disabled:opacity-40">
+            + {persona}
+          </button>
+        ))}
+      </div>
+      <button onClick={onPlayVsBots} className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 text-white font-black text-lg">
+        PLAY VS BOTS
+      </button>
+      {players.length >= 2 && (
+        <button onClick={onStart} className="w-full py-3 rounded-2xl bg-white/10 text-white font-bold">Start Game</button>
+      )}
+    </div>
+  );
+}
