@@ -1,32 +1,42 @@
-# React + TypeScript + Vite
+# Liar's Snakes & Ladders
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A party game of bluffing, catching lies, and claiming the crown.
 
-Currently, two official plugins are available:
+## Solo (Local) Mode
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Open `http://localhost:5173` and click **PLAY VS BOTS**.
+
+## Multiplayer Mode
+
+```bash
+npm run dev     # Terminal 1: start web
+PORT=8787 npm start   # Terminal 2: start server
+```
+
+Or run both together:
+
+```bash
+npm run dev:server & npm run dev
+```
+
+The web will auto-connect to the local WebSocket server.
+
+## Production Deploy
+
+```bash
+npm install -g tsx
+npm run build
+npm run build:server
+npm start
+```
+
+Set `PORT` env var or defaults to `8787`.
+
+## Environment
+
+- `PORT` - server port (default 8787)
+- `VITE_WS_URL` - optional WebSocket URL override
