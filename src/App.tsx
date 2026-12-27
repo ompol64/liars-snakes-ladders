@@ -1,150 +1,404 @@
 import { useEffect, useRef, useState } from "react";
-import { computeLanding } from "../shared/engine";
 import { getLadderMap, getSnakeMap } from "../shared/boards";
-import type { BotPersona, ClientStateProjection, BoardSize, TurnSpeed } from "../shared/types";
+import { computeLanding } from "../shared/engine";
+import type { BoardSize, BotPersona, ClientStateProjection, TurnSpeed } from "../shared/types";
+import {
+  isMuted,
+  playCap,
+  playClaim,
+  playFalseCap,
+  playLadder,
+  playLiarCaught,
+  playPass,
+  playReaction,
+  playRoll,
+  playShieldBlock,
+  playSnake,
+  playTick,
+  playWin,
+  toggleMuted,
+  unlockAudio,
+} from "./audio/sfx";
 import ActionBar from "./components/ActionBar";
 import BoardSVG from "./components/BoardSVG";
-import RevealOverlay from "./components/RevealOverlay";
+import ConfettiBurst from "./components/ConfettiBurst";
 import Lobby from "./components/Lobby";
-import { LocalTransport } from "./net/transport";
-import { unlockAudio, isMuted, toggleMuted } from "./audio/sfx";
-import {
-  playRoll, playClaim, playCap, playPass, playLiarCaught, playFalseCap,
-  playLadder, playSnake, playShieldBlock, playWin, playTick, playReaction,
-} from "./audio/sfx";
+import RevealOverlay from "./components/RevealOverlay";
+import { LocalTransport, type GameTransport } from "./net/transport";
+import { WsTransport, type ConnectionStatus } from "./net/wsTransport";
+
+const AVATAR_COLORS = ["#8b5cf6", "#f59e0b", "#10b981", "#f43f5e", "#3b82f6", "#ec4899"];
+const NAME_KEY = "lsl_player_name";
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  fromId: string;
+  offsetX: number;
+}
+
+interface Callout {
+  id: number;
+  text: string;
+  tone: "crimson" | "cyan" | "emerald" | "amber";
+}
+
+function getInitialName(): string {
+  try {
+    return localStorage.getItem(NAME_KEY) || "Player";
+  } catch {
+    return "Player";
+  }
+}
+
+function getInitialRoomParam(): string {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("room") || "";
+    return raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  } catch {
+    return "";
+  }
+}
 
 export default function App() {
-  const transportRef = useRef<LocalTransport | null>(null);
+  const transportRef = useRef<GameTransport | null>(null);
+  const cleanupTransportRef = useRef<(() => void) | null>(null);
+  const prevRef = useRef<{
+    phase: string;
+    positions: Record<string, number>;
+    shields: Record<string, boolean>;
+    penaltyDrop: string | null;
+    turnNumber: number;
+    passedCount: number;
+  } | null>(null);
+  const reactionTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const quipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const calloutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [mode, setMode] = useState<"local" | "online">("local");
   const [state, setState] = useState<ClientStateProjection | null>(null);
+  const [localPlayerId, setLocalPlayerId] = useState("human");
+  const [onlineStatus, setOnlineStatus] = useState<ConnectionStatus>("idle");
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlinePending, setOnlinePending] = useState(false);
+  const [initialJoinCode] = useState(getInitialRoomParam);
+  const [savedName, setSavedName] = useState(getInitialName);
+  const [roomCodeLabel, setRoomCodeLabel] = useState("");
+
   const [selectedClaim, setSelectedClaim] = useState<number | null>(null);
   const [quip, setQuip] = useState<{ botId: string; text: string } | null>(null);
   const [muted, setMuted] = useState<boolean>(isMuted());
-  const [reactions, setReactions] = useState<{ id: string; emoji: string; fromId: string }[]>([]);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [callout, setCallout] = useState<Callout | null>(null);
   const [shake, setShake] = useState(false);
+  const [sparkleKey, setSparkleKey] = useState(0);
+  const [ticker, setTicker] = useState("Welcome to the table — bluff wisely.");
 
-  const prevRef = useRef<{ phase: string; positions: Record<string, number>; penaltyDrop: string | null; turnNumber: number; passedCount: number } | null>(null);
+  const showCallout = (text: string, tone: Callout["tone"]) => {
+    if (calloutTimerRef.current) clearTimeout(calloutTimerRef.current);
+    setCallout({ id: Date.now(), text, tone });
+    calloutTimerRef.current = setTimeout(() => setCallout(null), 1600);
+  };
 
-  useEffect(() => {
-    const transport = new LocalTransport();
-    transportRef.current = transport;
-    let quipTimer: ReturnType<typeof setTimeout> | null = null;
-    let tickInterval: ReturnType<typeof setInterval> | null = null;
+  const detachTransport = () => {
+    if (cleanupTransportRef.current) {
+      cleanupTransportRef.current();
+      cleanupTransportRef.current = null;
+    }
+    if (transportRef.current) {
+      transportRef.current.destroy();
+      transportRef.current = null;
+    }
+    prevRef.current = null;
+  };
 
-    const unsub = transport.onEvent((event) => {
+  const mountLocal = () => {
+    detachTransport();
+    const local = new LocalTransport();
+    transportRef.current = local;
+    setMode("local");
+    setOnlineStatus("idle");
+    setOnlinePending(false);
+    setRoomCodeLabel("LOCAL");
+    setLocalPlayerId(local.localPlayerId);
+    setTicker("Solo table ready — bots are watching.");
+
+    const unsub = local.onEvent((event) => {
       if (event.type === "STATE_SYNC") {
         setState(event.state);
+        setLocalPlayerId(local.localPlayerId);
       } else if (event.type === "BOT_QUIP") {
         setQuip({ botId: event.botId, text: event.text });
-        if (quipTimer) clearTimeout(quipTimer);
-        quipTimer = setTimeout(() => setQuip(null), 2400);
+        if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
+        quipTimerRef.current = setTimeout(() => setQuip(null), 2400);
       } else if (event.type === "REACTION_BROADCAST") {
-        setReactions((r) => [...r, { id: event.id, emoji: event.emoji, fromId: event.fromId }]);
+        const offsetX = Math.floor(Math.random() * 140 - 70);
+        setReactions((r) => [...r, { id: event.id, emoji: event.emoji, fromId: event.fromId, offsetX }]);
         playReaction();
-        setTimeout(() => setReactions((r) => r.filter((x) => x.id !== event.id)), 1600);
+        const t = setTimeout(() => setReactions((r) => r.filter((x) => x.id !== event.id)), 1600);
+        reactionTimersRef.current.push(t);
+      }
+    });
+    cleanupTransportRef.current = unsub;
+  };
+
+  const mountWs = (setup: (ws: WsTransport) => void) => {
+    detachTransport();
+    const ws = new WsTransport();
+    transportRef.current = ws;
+    setMode("online");
+    setOnlineError(null);
+    setOnlinePending(true);
+    setTicker("Connecting to live room…");
+
+    const unsubStatus = ws.onStatus((s) => setOnlineStatus(s));
+    const unsubError = ws.onError((msg) => {
+      setOnlineError(msg);
+      if (!ws.localPlayerId) {
+        setTimeout(() => {
+          if (transportRef.current === ws && !ws.localPlayerId) {
+            mountLocal();
+            setOnlineError(msg);
+          }
+        }, 0);
+      }
+    });
+    const unsubEvent = ws.onEvent((event) => {
+      if (event.type === "STATE_SYNC") {
+        setState(event.state);
+        setLocalPlayerId(ws.localPlayerId);
+        setRoomCodeLabel(ws.roomCode || event.state.roomCode);
+        setOnlinePending(false);
+        setOnlineError(null);
+      } else if (event.type === "BOT_QUIP") {
+        setQuip({ botId: event.botId, text: event.text });
+        if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
+        quipTimerRef.current = setTimeout(() => setQuip(null), 2400);
+      } else if (event.type === "REACTION_BROADCAST") {
+        const offsetX = Math.floor(Math.random() * 140 - 70);
+        setReactions((r) => [...r, { id: event.id, emoji: event.emoji, fromId: event.fromId, offsetX }]);
+        playReaction();
+        const t = setTimeout(() => setReactions((r) => r.filter((x) => x.id !== event.id)), 1600);
+        reactionTimersRef.current.push(t);
       }
     });
 
+    cleanupTransportRef.current = () => {
+      unsubStatus();
+      unsubError();
+      unsubEvent();
+    };
+
+    setup(ws);
+  };
+
+  useEffect(() => {
+    const saved = WsTransport.getSavedSession();
+    const shouldResume =
+      saved && (!initialJoinCode || initialJoinCode === saved.roomCode);
+
+    if (shouldResume) {
+      mountWs((ws) => {
+        ws.resumeSavedSession(saved);
+      });
+    } else {
+      mountLocal();
+    }
+
     return () => {
-      if (quipTimer) clearTimeout(quipTimer);
-      if (tickInterval) clearInterval(tickInterval);
-      unsub();
-      transport.destroy();
-      transportRef.current = null;
+      if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
+      if (calloutTimerRef.current) clearTimeout(calloutTimerRef.current);
+      for (const t of reactionTimersRef.current) clearTimeout(t);
+      reactionTimersRef.current = [];
+      detachTransport();
     };
   }, []);
 
-  // sound effects on transitions
+  // Sound effects, live ticker, impact callouts & board shake on transitions
   useEffect(() => {
     if (!state) return;
     const prev = prevRef.current;
     const positions: Record<string, number> = {};
-    state.players.forEach((p) => (positions[p.id] = p.position));
-    const penaltyKey = state.turn.penaltyDrop ? `${state.turn.penaltyDrop.from}->${state.turn.penaltyDrop.to}` : null;
+    const shields: Record<string, boolean> = {};
+    state.players.forEach((p) => {
+      positions[p.id] = p.position;
+      shields[p.id] = p.hasShield;
+    });
 
-    // phase transition sounds
+    const penaltyKey = state.turn.penaltyDrop
+      ? `${state.turn.penaltyDrop.from}->${state.turn.penaltyDrop.to}`
+      : null;
+    const activeName = state.players.find((p) => p.id === state.turn.playerId)?.name ?? "Player";
+    const challengerName = state.turn.challengerId
+      ? (state.players.find((p) => p.id === state.turn.challengerId)?.name ?? "Challenger")
+      : null;
+
     if (prev && prev.phase !== state.phase) {
-      if (prev.phase === "ROLLING" && state.phase === "DECLARING") playRoll();
-      if (prev.phase === "DECLARING" && state.phase === "CHALLENGING") playClaim(state.turn.isWinningClaim);
-      if (state.phase === "REVEALING") playCap();
+      if (prev.phase === "ROLLING" && state.phase === "DECLARING") {
+        playRoll();
+        setTicker(`${activeName} rolled in secret…`);
+      }
+      if (prev.phase === "DECLARING" && state.phase === "CHALLENGING") {
+        playClaim(state.turn.isWinningClaim);
+        const target = state.turn.previewLanding ?? "";
+        setTicker(
+          state.turn.isWinningClaim
+            ? `FINAL CAP! ${activeName} claims ${state.turn.claimedRoll} → #${target}!`
+            : `${activeName} claimed ${state.turn.claimedRoll} → #${target}`,
+        );
+      }
+      if (state.phase === "REVEALING") {
+        playCap();
+        setTicker(`${challengerName ?? "Someone"} called CAP on ${activeName}!`);
+      }
       if (state.phase === "RESOLVING" && state.turn.penaltyDrop) {
-        if (state.turn.penaltyDrop.reason === "LIAR_CAUGHT") playLiarCaught();
-        else playFalseCap();
+        if (state.turn.penaltyDrop.reason === "LIAR_CAUGHT") {
+          playLiarCaught();
+          showCallout(`${state.turn.penaltyDrop.to - state.turn.penaltyDrop.from} LIAR!`, "crimson");
+          setTicker(`${challengerName ?? "Table"} caught ${activeName} bluffing!`);
+        } else {
+          playFalseCap();
+          showCallout(`${state.turn.penaltyDrop.to - state.turn.penaltyDrop.from} + SHIELD`, "cyan");
+          setTicker(`${activeName} told the truth — Snake Shield earned!`);
+        }
       }
-      if (state.phase === "GAME_OVER") playWin();
+      if (state.phase === "GAME_OVER") {
+        playWin();
+        const winner = state.players.find((p) => p.id === (state.receipt?.winnerId ?? state.winnerId));
+        setTicker(`${winner?.name ?? "Champion"} claimed the crown!`);
+      }
     }
 
-    // passed count increase while staying in CHALLENGING on same turn
-    if (prev && state.phase === "CHALLENGING" && prev.phase === "CHALLENGING" && prev.turnNumber === state.turnNumber) {
-      if (state.turn.passedPlayerIds.length > prev.passedCount) {
-        playPass();
-      }
+    if (
+      prev &&
+      state.phase === "CHALLENGING" &&
+      prev.phase === "CHALLENGING" &&
+      prev.turnNumber === state.turnNumber &&
+      state.turn.passedPlayerIds.length > prev.passedCount
+    ) {
+      playPass();
     }
 
-    // position changes -> ladder/snake sounds (compare to prev positions)
-    if (prev) {
-      state.players.forEach((p) => {
+    if (prev && !penaltyKey) {
+      const ladderMap = getLadderMap(state.boardSize);
+      const snakeMap = getSnakeMap(state.boardSize);
+      for (const p of state.players) {
         const prevPos = prev.positions[p.id];
+        const prevShield = prev.shields[p.id];
+        if (prevShield && !p.hasShield) {
+          playShieldBlock();
+          showCallout("SHIELD BLOCKED!", "cyan");
+          setTicker(`${p.name}'s Snake Shield blocked a bite!`);
+          break;
+        }
         if (prevPos !== undefined && prevPos !== p.position) {
-          const ladderMap = getLadderMap(state.boardSize);
-          const snakeMap = getSnakeMap(state.boardSize);
-          // detect ladder climb
-          for (const [from, to] of ladderMap.entries()) {
-            if (prevPos === from && p.position === to) playLadder();
-          }
-          for (const [from, to] of snakeMap.entries()) {
-            if (prevPos === from && p.position === to) {
-              if (p.hasShield) playShieldBlock();
-              else playSnake();
-            }
+          const hitLadder = [...ladderMap.entries()].some(([, to]) => p.position === to && p.position - prevPos > 6);
+          const hitSnake = [...snakeMap.entries()].some(([, to]) => p.position === to && prevPos > to);
+          if (hitLadder) {
+            playLadder();
+            setSparkleKey((k) => k + 1);
+            showCallout("LADDER CLIMB!", "emerald");
+            setTicker(`${p.name} climbed a ladder to #${p.position}!`);
+          } else if (hitSnake) {
+            playSnake();
+            showCallout("SNAKE BITE!", "crimson");
+            setTicker(`${p.name} slid down a snake to #${p.position}!`);
           }
         }
-      });
+      }
     }
 
-    // penalty drop shake
     if (prev && prev.penaltyDrop !== penaltyKey && penaltyKey) {
       setShake(true);
       setTimeout(() => setShake(false), 400);
     }
 
-    prevRef.current = { phase: state.phase, positions, penaltyDrop: penaltyKey, turnNumber: state.turnNumber, passedCount: state.turn.passedPlayerIds.length };
+    prevRef.current = {
+      phase: state.phase,
+      positions,
+      shields,
+      penaltyDrop: penaltyKey,
+      turnNumber: state.turnNumber,
+      passedCount: state.turn.passedPlayerIds.length,
+    };
   }, [state]);
 
-  // urgency tick in final 3s of CHALLENGING
+  // Urgency woody clock tick in final 3s of CHALLENGING
   useEffect(() => {
     if (!state || state.phase !== "CHALLENGING") return;
-    const interval = setInterval(() => {
+    const id = setInterval(() => {
       const msLeft = state.turn.phaseEndsAt - Date.now();
       if (msLeft <= 3000 && msLeft > 0) playTick();
     }, 1000);
-    return () => clearInterval(interval);
+    return () => clearInterval(id);
   }, [state?.phase, state?.turn.phaseEndsAt]);
 
+  // Sync default claim to actual secret roll for local player (local OR online)
   useEffect(() => {
     if (!state) return;
-    if (state.phase === "DECLARING" && state.turn.playerId === "human" && state.turn.actualRoll !== undefined) {
+    if (
+      state.phase === "DECLARING" &&
+      state.turn.playerId === localPlayerId &&
+      state.turn.actualRoll !== undefined
+    ) {
       setSelectedClaim(state.turn.actualRoll);
     } else if (state.phase !== "DECLARING") {
       setSelectedClaim(null);
     }
-  }, [state?.phase, state?.turnNumber, state?.turn.playerId, state?.turn.actualRoll]);
+  }, [state?.phase, state?.turnNumber, state?.turn.playerId, state?.turn.actualRoll, localPlayerId]);
+
+  const rememberName = (n: string) => {
+    const clean = n.trim().slice(0, 20) || "Player";
+    setSavedName(clean);
+    try {
+      localStorage.setItem(NAME_KEY, clean);
+    } catch {
+      // Ignore storage errors
+    }
+    return clean;
+  };
+
+  const handleCreateRoom = (rawName: string) => {
+    const cleanName = rememberName(rawName);
+    const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    mountWs((ws) => ws.createRoom(cleanName, color));
+  };
+
+  const handleJoinRoom = (code: string, rawName: string) => {
+    const cleanName = rememberName(rawName);
+    const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    mountWs((ws) => ws.joinRoom(code, cleanName, color));
+  };
+
+  const handleLeaveRoom = () => {
+    if (transportRef.current instanceof WsTransport) {
+      transportRef.current.leaveRoom();
+    } else {
+      WsTransport.clearSavedSession();
+    }
+    if (window.location.search.includes("room=")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    mountLocal();
+  };
 
   const send = transportRef.current;
   if (!state || !send) {
     return (
-      <div className="h-dvh w-full bg-slate-950 text-slate-300 flex items-center justify-center font-bold">
+      <div className="h-dvh w-full lounge-bg text-slate-300 flex items-center justify-center font-bold">
         Loading table…
       </div>
     );
   }
 
-  const localPlayerId = send.localPlayerId;
   const activePlayer = state.players.find((p) => p.id === state.turn.playerId);
+  const localPlayer = state.players.find((p) => p.id === localPlayerId);
+  const leaderPos = Math.max(...state.players.map((p) => p.position));
+  const ladderMap = getLadderMap(state.boardSize);
+  const snakeMap = getSnakeMap(state.boardSize);
 
   let previewSquare: number | null = null;
   let previewType: "win" | "ladder" | "snake" | "bluff" | "honest" | null = null;
-  const ladderMap = getLadderMap(state.boardSize);
-  const snakeMap = getSnakeMap(state.boardSize);
 
   if (state.phase === "DECLARING" && state.turn.playerId === localPlayerId && activePlayer) {
     const claim = selectedClaim ?? state.turn.actualRoll ?? null;
@@ -164,58 +418,104 @@ export default function App() {
     else previewType = state.turn.wasLie ? "bluff" : "honest";
   }
 
-  const ghostType = previewType;
-
   const quipPlayer = quip ? state.players.find((p) => p.id === quip.botId) : null;
-
-  const handlePointerDown = () => unlockAudio();
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${roomCodeLabel || state.roomCode}`;
+  const isFinalCap = state.phase === "CHALLENGING" && state.turn.isWinningClaim;
 
   return (
-    <div className="h-dvh w-full bg-slate-950 text-slate-100 flex justify-center overflow-hidden" onPointerDown={handlePointerDown}>
-      <div className="h-full w-full max-w-md flex flex-col overflow-hidden bg-slate-950 border-x border-slate-900">
-        {state.phase === "LOBBY" ? (
+    <div
+      className="h-dvh w-full lounge-bg text-slate-100 flex justify-center overflow-hidden"
+      onPointerDown={() => unlockAudio()}
+    >
+      <div
+        className={`relative h-full w-full max-w-md flex flex-col overflow-hidden bg-[#070b18]/55 border-x border-white/[0.06] shadow-[0_0_80px_rgba(0,0,0,0.75)] ${
+          isFinalCap ? "final-cap-vignette" : ""
+        }`}
+      >
+        <ConfettiBurst trigger={state.phase === "GAME_OVER"} mode="win" count={52} />
+
+        {state.phase === "LOBBY" || onlinePending ? (
           <Lobby
+            mode={mode}
+            roomCode={roomCodeLabel || state.roomCode}
+            inviteUrl={inviteUrl}
+            localPlayerId={localPlayerId}
+            onlineStatus={onlineStatus}
+            onlineError={onlineError}
+            onlinePending={onlinePending}
+            initialJoinCode={initialJoinCode}
+            savedName={savedName}
             boardSize={state.boardSize}
             turnSpeed={state.turnSpeed}
             players={state.players}
-            onUpdateSettings={(bs: BoardSize, ts: TurnSpeed) => send.send({ type: "UPDATE_SETTINGS", boardSize: bs, turnSpeed: ts })}
+            onUpdateSettings={(bs: BoardSize, ts: TurnSpeed) =>
+              send.send({ type: "UPDATE_SETTINGS", boardSize: bs, turnSpeed: ts })
+            }
             onAddBot={(p: BotPersona) => send.send({ type: "ADD_BOT", persona: p })}
             onRemovePlayer={(targetId: string) => send.send({ type: "REMOVE_PLAYER", targetId })}
             onStart={() => send.send({ type: "START_GAME" })}
-            onPlayVsBots={() => send.send({ type: "START_GAME" })}
+            onCreateRoom={handleCreateRoom}
+            onJoinRoom={handleJoinRoom}
+            onLeaveRoom={handleLeaveRoom}
+            onClearOnlineError={() => setOnlineError(null)}
           />
         ) : (
           <>
-            <header className="shrink-0 px-3 pt-2.5 pb-2 bg-slate-900/90 border-b border-slate-800">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-black tracking-wider uppercase text-slate-300">
-                  Room {state.roomCode}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => { const m = toggleMuted(); setMuted(m); }} className="text-slate-300 text-xs">
-                    {muted ? "🔇" : "🔊"}
-                  </button>
-                  <span className="text-xs font-bold text-slate-400">
-                    Turn {state.turnNumber} • {state.boardSize} sq
+            <header className="safe-pt shrink-0 px-3 pb-2 bg-[#0a1024]/88 border-b border-white/10 backdrop-blur-md">
+              <div className="flex items-center justify-between mb-1.5 gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono text-[11px] font-extrabold tracking-wider uppercase px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-amber-300">
+                    {mode === "online" ? `ROOM ${state.roomCode}` : "SOLO"}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-400 truncate">
+                    T{state.turnNumber} • {state.boardSize} sq
                   </span>
                 </div>
+                <button
+                  onClick={() => setMuted(toggleMuted())}
+                  aria-label={muted ? "Unmute sound" : "Mute sound"}
+                  className="btn-tactile flex items-center justify-center w-8 h-7 rounded-full bg-white/[0.06] border border-white/10 text-slate-200 hover:text-white"
+                >
+                  {muted ? (
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <line x1="23" y1="9" x2="17" y2="15" />
+                      <line x1="17" y1="9" x2="23" y2="15" />
+                    </svg>
+                  ) : (
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                    </svg>
+                  )}
+                </button>
               </div>
-              <div className="flex gap-1.5 overflow-x-auto">
+
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 {state.players.map((p) => {
                   const isTurn = p.id === state.turn.playerId && state.phase !== "GAME_OVER";
+                  const isLeader = p.position === leaderPos && p.position > 1;
                   return (
                     <div
                       key={p.id}
-                      className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold ${
-                        isTurn ? "bg-slate-800 border-white text-white" : "bg-slate-900 border-slate-700 text-slate-300"
+                      className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold transition ${
+                        isTurn
+                          ? "bg-amber-400/15 border-amber-300 text-white shadow-[0_0_12px_rgba(251,191,36,0.28)]"
+                          : "bg-white/[0.04] border-white/10 text-slate-300"
                       }`}
                     >
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.avatarColor }} />
                       <span>{p.name.split(" ")[0]}</span>
+                      {isLeader && (
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="#fbbf24" aria-hidden="true">
+                          <path d="M3 18L5 7l5 4 2-6 2 6 5-4 2 11z" />
+                        </svg>
+                      )}
                       <span className="text-slate-400 font-mono">#{p.position}</span>
                       {p.hasShield && (
-                        <svg width={12} height={12} viewBox="0 0 24 24" className="text-cyan-300">
-                          <path d="M12 2 L20 6 L20 13 C20 18 16 21 12 22 C8 21 4 18 4 13 L4 6 Z" fill="none" stroke="currentColor" strokeWidth={2} />
+                        <svg width="12" height="12" viewBox="0 0 24 24" className="text-cyan-300" aria-label="Snake Shield">
+                          <path d="M12 2 L20 6 L20 13 C20 18 16 21 12 22 C8 21 4 18 4 13 L4 6 Z" fill="rgba(34,211,238,0.2)" stroke="currentColor" strokeWidth="2.2" />
                         </svg>
                       )}
                     </div>
@@ -224,27 +524,57 @@ export default function App() {
               </div>
             </header>
 
-            <main className="relative flex-1 min-h-0 flex items-center justify-center p-2.5">
+            {/* 1-line live bluff ticker */}
+            <div className="shrink-0 px-3 py-1 bg-white/[0.025] border-b border-white/[0.06] text-center">
+              <p className="text-[11px] font-semibold text-slate-300/90 truncate">{ticker}</p>
+            </div>
+
+            <main className="relative flex-1 min-h-0 flex items-center justify-center p-2">
+              <ConfettiBurst trigger={sparkleKey} mode="sparkle" count={16} />
+
               {quip && (
-                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full bg-slate-900/95 border border-slate-600 text-xs font-bold text-amber-200 shadow-lg whitespace-nowrap pointer-events-none">
+                <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-[#0f1630]/95 border border-amber-300/40 text-xs font-bold text-amber-200 shadow-lg whitespace-nowrap pointer-events-none">
                   {quipPlayer?.name ?? quip.botId}: &ldquo;{quip.text}&rdquo;
                 </div>
               )}
-              {/* floating reactions */}
-              <div className="absolute inset-0 pointer-events-none overflow-hidden">
+
+              {callout && (
+                <div
+                  key={callout.id}
+                  className={`callout-pop absolute top-1/2 left-1/2 z-30 px-4 py-1.5 rounded-full border font-black text-sm tracking-wide shadow-2xl pointer-events-none whitespace-nowrap ${
+                    callout.tone === "crimson"
+                      ? "bg-rose-950/95 border-rose-400 text-rose-100"
+                      : callout.tone === "cyan"
+                        ? "bg-cyan-950/95 border-cyan-300 text-cyan-100"
+                        : callout.tone === "emerald"
+                          ? "bg-emerald-950/95 border-emerald-400 text-emerald-100"
+                          : "bg-amber-950/95 border-amber-300 text-amber-100"
+                  }`}
+                >
+                  {callout.text}
+                </div>
+              )}
+
+              {/* Floating reactions */}
+              <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
                 {reactions.map((r) => (
-                  <div key={r.id} className="absolute bottom-4 left-1/2 float-up text-2xl" style={{ marginLeft: Math.random() * 40 - 20 }}>
+                  <div
+                    key={r.id}
+                    className="absolute bottom-3 left-1/2 float-up text-2xl drop-shadow-md"
+                    style={{ ["--rx" as string]: `${r.offsetX}px` }}
+                  >
                     {r.emoji}
                   </div>
                 ))}
               </div>
-              <div className={shake ? "board-shake" : ""}>
+
+              <div className={`relative flex items-center justify-center w-full h-full ${shake ? "board-shake" : ""}`}>
                 <BoardSVG
                   boardSize={state.boardSize}
                   players={state.players}
                   activePlayerId={state.turn.playerId}
                   ghostSquare={previewSquare}
-                  ghostType={ghostType}
+                  ghostType={previewType}
                   penaltyDrop={
                     state.phase === "REVEALING" || state.phase === "RESOLVING"
                       ? (state.turn.penaltyDrop ?? null)
@@ -255,11 +585,21 @@ export default function App() {
               </div>
             </main>
 
-            {/* reaction bar */}
             {state.phase !== "GAME_OVER" && (
-              <div className="shrink-0 flex justify-center gap-2 py-1.5 bg-slate-900/60 border-t border-slate-800">
-                {["😂","👀","🔥","🧢","💀"].map((e) => (
-                  <button key={e} onClick={() => send.send({ type: "SEND_REACTION", emoji: e, targetPlayerId: state.turn.challengerId ?? state.turn.playerId })} className="text-lg px-2">
+              <div className="shrink-0 flex justify-center gap-2 py-1.5 bg-[#0a1024]/70 border-t border-white/[0.07]">
+                {["😂", "👀", "🔥", "🧢", "💀"].map((e) => (
+                  <button
+                    key={e}
+                    onClick={() =>
+                      send.send({
+                        type: "SEND_REACTION",
+                        emoji: e,
+                        targetPlayerId: state.turn.challengerId ?? state.turn.playerId,
+                      })
+                    }
+                    className="btn-tactile w-9 h-8 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-base leading-none flex items-center justify-center"
+                    aria-label={`Send ${e} reaction`}
+                  >
                     {e}
                   </button>
                 ))}
@@ -277,7 +617,12 @@ export default function App() {
                 onCallCap={() => send.send({ type: "CALL_CAP" })}
                 onPass={() => send.send({ type: "PASS_CHALLENGE" })}
                 onRematch={() => send.send({ type: "REMATCH" })}
-                onReturnLobby={() => send.send({ type: "RETURN_TO_LOBBY" })}
+                onReturnLobby={() => {
+                  if (mode === "online" && !localPlayer?.isHost) return;
+                  send.send({ type: "RETURN_TO_LOBBY" });
+                }}
+                isOnline={mode === "online"}
+                isHost={localPlayer?.isHost ?? true}
               />
             </div>
           </>
