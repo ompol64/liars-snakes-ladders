@@ -3,7 +3,6 @@ import type { ClientStateProjection } from "../../shared/types.ts";
 import { getLadderMap, getSnakeMap } from "../../shared/boards.ts";
 import { DieFace } from "./RevealOverlay";
 import { shareOrDownloadReceipt } from "../utils/receiptCanvas";
-import { playTick } from "../audio/sfx";
 
 interface Props {
   state: ClientStateProjection;

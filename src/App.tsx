@@ -22,7 +22,7 @@ export default function App() {
   const [reactions, setReactions] = useState<{ id: string; emoji: string; fromId: string }[]>([]);
   const [shake, setShake] = useState(false);
 
-  const prevRef = useRef<{ phase: string; positions: Record<string, number>; penaltyDrop: string | null } | null>(null);
+  const prevRef = useRef<{ phase: string; positions: Record<string, number>; penaltyDrop: string | null; turnNumber: number; passedCount: number } | null>(null);
 
   useEffect(() => {
     const transport = new LocalTransport();
@@ -61,13 +61,23 @@ export default function App() {
     state.players.forEach((p) => (positions[p.id] = p.position));
     const penaltyKey = state.turn.penaltyDrop ? `${state.turn.penaltyDrop.from}->${state.turn.penaltyDrop.to}` : null;
 
+    // phase transition sounds
     if (prev && prev.phase !== state.phase) {
+      if (prev.phase === "ROLLING" && state.phase === "DECLARING") playRoll();
+      if (prev.phase === "DECLARING" && state.phase === "CHALLENGING") playClaim(state.turn.isWinningClaim);
       if (state.phase === "REVEALING") playCap();
       if (state.phase === "RESOLVING" && state.turn.penaltyDrop) {
         if (state.turn.penaltyDrop.reason === "LIAR_CAUGHT") playLiarCaught();
         else playFalseCap();
       }
       if (state.phase === "GAME_OVER") playWin();
+    }
+
+    // passed count increase while staying in CHALLENGING on same turn
+    if (prev && state.phase === "CHALLENGING" && prev.phase === "CHALLENGING" && prev.turnNumber === state.turnNumber) {
+      if (state.turn.passedPlayerIds.length > prev.passedCount) {
+        playPass();
+      }
     }
 
     // position changes -> ladder/snake sounds (compare to prev positions)
@@ -97,7 +107,7 @@ export default function App() {
       setTimeout(() => setShake(false), 400);
     }
 
-    prevRef.current = { phase: state.phase, positions, penaltyDrop: penaltyKey };
+    prevRef.current = { phase: state.phase, positions, penaltyDrop: penaltyKey, turnNumber: state.turnNumber, passedCount: state.turn.passedPlayerIds.length };
   }, [state]);
 
   // urgency tick in final 3s of CHALLENGING
@@ -246,7 +256,7 @@ export default function App() {
             </main>
 
             {/* reaction bar */}
-            {state.phase !== "LOBBY" && state.phase !== "GAME_OVER" && (
+            {state.phase !== "GAME_OVER" && (
               <div className="shrink-0 flex justify-center gap-2 py-1.5 bg-slate-900/60 border-t border-slate-800">
                 {["😂","👀","🔥","🧢","💀"].map((e) => (
                   <button key={e} onClick={() => send.send({ type: "SEND_REACTION", emoji: e, targetPlayerId: state.turn.challengerId ?? state.turn.playerId })} className="text-lg px-2">
