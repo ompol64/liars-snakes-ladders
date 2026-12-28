@@ -78,6 +78,8 @@ export default function App() {
   const [mode, setMode] = useState<"local" | "online">("local");
   const [state, setState] = useState<ClientStateProjection | null>(null);
   const [localPlayerId, setLocalPlayerId] = useState("human");
+  const [pnpCurtain, setPnpCurtain] = useState<"roll" | "declare" | null>(null);
+  const [curtainPlayerId, setCurtainPlayerId] = useState<string | null>(null);
   const [onlineStatus, setOnlineStatus] = useState<ConnectionStatus>("idle");
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [onlinePending, setOnlinePending] = useState(false);
@@ -122,6 +124,43 @@ export default function App() {
     setRoomCodeLabel("LOCAL");
     setLocalPlayerId(local.localPlayerId);
     setTicker("Solo table ready — bots are watching.");
+
+    const unsub = local.onEvent((event) => {
+      if (event.type === "STATE_SYNC") {
+        setState(event.state);
+        setLocalPlayerId(local.localPlayerId);
+      } else if (event.type === "BOT_QUIP") {
+        setQuip({ botId: event.botId, text: event.text });
+        if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
+        quipTimerRef.current = setTimeout(() => setQuip(null), 2400);
+      } else if (event.type === "REACTION_BROADCAST") {
+        const offsetX = Math.floor(Math.random() * 140 - 70);
+        setReactions((r) => [...r, { id: event.id, emoji: event.emoji, fromId: event.fromId, offsetX }]);
+        playReaction();
+        const t = setTimeout(() => setReactions((r) => r.filter((x) => x.id !== event.id)), 1600);
+        reactionTimersRef.current.push(t);
+      }
+    });
+    cleanupTransportRef.current = unsub;
+  };
+
+  const mountPnp = (players: { id: string; name: string; avatarColor: string }[]) => {
+    detachTransport();
+    const local = new LocalTransport();
+    transportRef.current = local;
+    setMode("local");
+    setOnlineStatus("idle");
+    setOnlinePending(false);
+    setRoomCodeLabel("PNP");
+    setLocalPlayerId(local.localPlayerId);
+    setPnpCurtain(null);
+    setCurtainPlayerId(null);
+    setTicker("Pass & Play — pass the device, no peeking.");
+
+    // Replace default solo roster with the chosen humans
+    ["greg", "priya", "human"].forEach((id) => local.send({ type: "REMOVE_PLAYER", targetId: id }));
+    players.forEach((p) => local.addHumanPlayer(p.id, p.name, p.avatarColor));
+    local.setTableMode(true);
 
     const unsub = local.onEvent((event) => {
       if (event.type === "STATE_SYNC") {
@@ -434,6 +473,42 @@ export default function App() {
       >
         <ConfettiBurst trigger={state.phase === "GAME_OVER"} mode="win" count={52} />
 
+        {/* Pass & Play privacy curtain: reveal only to the acting human, hidden from the shared screen. */}
+        {transportRef.current instanceof LocalTransport &&
+          transportRef.current.isTableMode() &&
+          pnpCurtain && curtainPlayerId && state && (
+          <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b18]/98">
+            <div className="text-center px-6">
+              <div className="w-16 h-16 rounded-full bg-white/[0.08] border border-white/20 flex items-center justify-center mx-auto mb-4 shadow-[0_0_40px_rgba(255,255,255,0.08)]">
+                <span className="text-4xl">🎲</span>
+              </div>
+              <div className="text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-1">
+                Pass to {state.players.find((p) => p.id === curtainPlayerId)?.name ?? "Player"}
+              </div>
+              <div className="text-lg font-black text-white mt-1 mb-3">
+                {pnpCurtain === "roll" ? "Roll now" : "Declare your claim"}
+              </div>
+              <button
+                onClick={() => {
+                  if (pnpCurtain === "roll") {
+                    send.send({ type: "ROLL_DIE" });
+                  } else {
+                    // Declare: use the currently selected claim if set, else actual roll
+                    send.send({ type: "DECLARE_ROLL", claimedRoll: selectedClaim ?? state.turn.actualRoll ?? 1 });
+                  }
+                  setPnpCurtain(null);
+                }}
+                className="btn-tactile py-3 rounded-2xl bg-gradient-to-b from-amber-400 to-amber-500 border-b-4 border-amber-800 text-slate-950 font-black text-base tracking-wide shadow-[0_8px_22px_rgba(245,158,11,0.4)]"
+              >
+                {pnpCurtain === "roll" ? "ROLL" : "DECLARE"}
+              </button>
+              <p className="text-[10px] text-slate-400 mt-3 max-w-xs mx-auto">
+                No peeking — hand the device back after your turn.
+              </p>
+            </div>
+          </div>
+        )}
+
         {state.phase === "LOBBY" || onlinePending ? (
           <Lobby
             mode={mode}
@@ -441,6 +516,7 @@ export default function App() {
             inviteUrl={inviteUrl}
             localPlayerId={localPlayerId}
             onlineStatus={onlineStatus}
+            onOnlineStatus={setOnlineStatus}
             onlineError={onlineError}
             onlinePending={onlinePending}
             initialJoinCode={initialJoinCode}
@@ -452,8 +528,29 @@ export default function App() {
               send.send({ type: "UPDATE_SETTINGS", boardSize: bs, turnSpeed: ts })
             }
             onAddBot={(p: BotPersona) => send.send({ type: "ADD_BOT", persona: p })}
+            onRenamePlayer={(id: string, name: string) =>
+              transportRef.current instanceof LocalTransport
+                ? transportRef.current.renamePlayer(id, name)
+                : null
+            }
             onRemovePlayer={(targetId: string) => send.send({ type: "REMOVE_PLAYER", targetId })}
-            onStart={() => send.send({ type: "START_GAME" })}
+            onStartPnp={() => {
+              const humans = state.players.filter((p) => !p.isBot).map((p) => ({
+                id: p.id,
+                name: p.name,
+                avatarColor: p.avatarColor,
+              }));
+              mountPnp(humans);
+            }}
+            onStart={() => {
+              if (mode === "online") {
+                send.send({ type: "START_GAME" });
+              } else if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                send.send({ type: "START_GAME" });
+              } else {
+                mountLocal();
+              }
+            }}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onLeaveRoom={handleLeaveRoom}
@@ -612,10 +709,34 @@ export default function App() {
                 localPlayerId={localPlayerId}
                 selectedClaim={selectedClaim}
                 onSelectClaim={setSelectedClaim}
-                onRoll={() => send.send({ type: "ROLL_DIE" })}
-                onDeclare={(claimedRoll) => send.send({ type: "DECLARE_ROLL", claimedRoll })}
-                onCallCap={() => send.send({ type: "CALL_CAP" })}
-                onPass={() => send.send({ type: "PASS_CHALLENGE" })}
+                onRoll={() => {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                    // In pass-and-play the active human rolls on the shared screen;
+                    // the curtain then reveals their secret roll privately.
+                    send.send({ type: "ROLL_DIE" });
+                    setPnpCurtain("declare");
+                  } else {
+                    send.send({ type: "ROLL_DIE" });
+                  }
+                }}
+                onDeclare={(claimedRoll) => {
+                  send.send({ type: "DECLARE_ROLL", claimedRoll });
+                  setPnpCurtain(null);
+                }}
+                onCallCap={() => {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                    transportRef.current.callCapAs(localPlayerId);
+                  } else {
+                    send.send({ type: "CALL_CAP" });
+                  }
+                }}
+                onPass={() => {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                    transportRef.current.passChallengeAs(localPlayerId);
+                  } else {
+                    send.send({ type: "PASS_CHALLENGE" });
+                  }
+                }}
                 onRematch={() => send.send({ type: "REMATCH" })}
                 onReturnLobby={() => {
                   if (mode === "online" && !localPlayer?.isHost) return;
@@ -623,6 +744,11 @@ export default function App() {
                 }}
                 isOnline={mode === "online"}
                 isHost={localPlayer?.isHost ?? true}
+                isPassAndPlay={transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()}
+                onCallCapAs={(playerId: string) => transportRef.current instanceof LocalTransport && transportRef.current.callCapAs(playerId)}
+                onPassAs={(playerId: string) => transportRef.current instanceof LocalTransport && transportRef.current.passChallengeAs(playerId)}
+                onPassAllHumans={() => transportRef.current instanceof LocalTransport && transportRef.current.passAllHumans()}
+                timersPaused={transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()}
               />
             </div>
           </>

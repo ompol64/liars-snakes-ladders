@@ -18,6 +18,7 @@ interface Props {
   inviteUrl: string;
   localPlayerId: string;
   onlineStatus: ConnectionStatus;
+  onOnlineStatus?: (s: ConnectionStatus) => void;
   onlineError: string | null;
   onlinePending: boolean;
   initialJoinCode: string;
@@ -27,7 +28,9 @@ interface Props {
   players: LobbyPlayer[];
   onUpdateSettings: (bs: BoardSize, ts: TurnSpeed) => void;
   onAddBot: (p: BotPersona) => void;
+  onRenamePlayer: (id: string, name: string) => void;
   onRemovePlayer: (id: string) => void;
+  onStartPnp: () => void;
   onStart: () => void;
   onCreateRoom: (name: string) => void;
   onJoinRoom: (code: string, name: string) => void;
@@ -36,9 +39,9 @@ interface Props {
 }
 
 const PERSONAS: { id: BotPersona; label: string; blurb: string; dot: string }[] = [
-  { id: "greedy", label: "Greedy", blurb: "Bluffs high, rarely caps", dot: "#f59e0b" },
-  { id: "paranoid", label: "Paranoid", blurb: "Honest, calls CAP fast", dot: "#10b981" },
-  { id: "chaos", label: "Chaos", blurb: "Wildcard energy", dot: "#f43f5e" },
+  { id: "greedy", label: "Greedy Greg", blurb: "Bluffs high, rarely caps", dot: "#f59e0b" },
+  { id: "paranoid", label: "Paranoid Priya", blurb: "Honest, calls CAP fast", dot: "#10b981" },
+  { id: "chaos", label: "Chaos Kai", blurb: "Wildcard energy", dot: "#f43f5e" },
 ];
 
 export default function Lobby({
@@ -56,14 +59,16 @@ export default function Lobby({
   players,
   onUpdateSettings,
   onAddBot,
+  onRenamePlayer,
   onRemovePlayer,
+  onStartPnp,
   onStart,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
   onClearOnlineError,
 }: Props) {
-  const [tab, setTab] = useState<"solo" | "online">(initialJoinCode ? "online" : "solo");
+  const [tab, setTab] = useState<"solo" | "online" | "pnp">(initialJoinCode ? "online" : "solo");
   const [name, setName] = useState(savedName);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [copied, setCopied] = useState(false);
@@ -78,6 +83,8 @@ export default function Lobby({
   const localPlayer = players.find((p) => p.id === localPlayerId);
   const isHost = mode === "local" ? true : (localPlayer?.isHost ?? false);
   const canStart = players.length >= 2;
+  const humanCount = players.filter((p) => !p.isBot).length;
+  const botCount = players.length - humanCount;
 
   const copyInvite = async () => {
     try {
@@ -276,7 +283,7 @@ export default function Lobby({
       </div>
 
       {/* Mode Switch */}
-      <div className="grid grid-cols-2 p-1 rounded-2xl bg-white/[0.045] border border-white/10">
+      <div className="grid grid-cols-3 p-1 rounded-2xl bg-white/[0.045] border border-white/10">
         <button
           onClick={() => setTab("solo")}
           className={`py-2 rounded-xl text-xs font-black transition ${
@@ -292,6 +299,14 @@ export default function Lobby({
           }`}
         >
           Online Room
+        </button>
+        <button
+          onClick={() => setTab("pnp")}
+          className={`py-2 rounded-xl text-xs font-black transition ${
+            tab === "pnp" ? "bg-rose-500 text-white shadow-sm" : "text-slate-300"
+          }`}
+        >
+          Pass &amp; Play
         </button>
       </div>
 
@@ -448,6 +463,106 @@ export default function Lobby({
           </p>
         </div>
       )}
+
+      {/* Pass & Play Tab */}
+      {tab === "pnp" && (
+        <div className="flex flex-col gap-3">
+          <div>
+            <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">
+              Board Size & Speed
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([64, 100] as BoardSize[]).map((bs) => (
+                <button
+                  key={bs}
+                  disabled={mode !== "local"}
+                  onClick={() => onUpdateSettings(bs, turnSpeed)}
+                  className={`py-2 rounded-lg text-xs font-black transition ${
+                    boardSize === bs ? "bg-amber-400 text-slate-950" : "text-slate-300 disabled:opacity-60"
+                  }`}
+                >
+                  {bs}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Player roster */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1">
+              <span>PLAYERS ({players.length}/6)</span>
+              <span className="text-[10px]">{humanCount} human {botCount} bot{botCount !== 1 ? "s" : ""}</span>
+            </div>
+            {players.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white/[0.045] border border-white/10"
+              >
+                <span className="w-3 h-3 rounded-full shrink-0 ring-2 ring-white/25" style={{ backgroundColor: p.avatarColor }} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-white truncate">{p.name}</span>
+                    {p.isBot ? (
+                      <span className="text-[10px] text-slate-400 font-mono truncate">
+                        {PERSONAS.find((x) => x.id === p.botPersona)?.label}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold text-amber-300 uppercase">HUMAN</span>
+                    )}
+                    {p.id === localPlayerId && <span className="text-[10px] text-amber-300 ml-auto">(you)</span>}
+                  </div>
+                  {!p.isBot && (
+                    <div className="mt-1 w-full">
+                      <label className="block text-[10px] text-slate-400 mb-1">Name</label>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={p.name}
+                        onChange={(e) => onRenamePlayer(p.id, e.target.value)}
+                        className="w-full px-2 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-[11px] font-bold text-white focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  )}
+                  {players.length > 2 && !p.isBot && (
+                    <button
+                      onClick={() => onRemovePlayer(p.id)}
+                      className="text-[10px] font-bold text-rose-300 hover:text-rose-200 px-1.5 ml-auto shrink-0"
+                      aria-label={`Remove ${p.name}`}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Bot pills */}
+          <div className="flex flex-wrap gap-1.5">
+            {PERSONAS.map((per) => (
+              <button
+                key={per.id}
+                disabled={players.length >= 6}
+                onClick={() => onAddBot(per.id)}
+                className="btn-tactile flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 text-xs font-bold text-slate-200 disabled:opacity-40"
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: per.dot }} />+ {per.label} Bot
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-auto pt-2">
+            <button
+              onClick={() => onStartPnp()}
+              disabled={players.length < 2}
+              className="btn-tactile w-full py-3.5 rounded-2xl bg-gradient-to-r from-rose-400 to-fuchsia-600 border-b-4 border-rose-900 text-white font-black text-base tracking-wide shadow-[0_10px_28px_rgba(244,63,94,0.4)] disabled:opacity-45"
+            >
+              {players.length < 2 ? "Need 2+ Players" : "START PASS & PLAY"}
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

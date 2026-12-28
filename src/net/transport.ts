@@ -13,6 +13,9 @@ export interface GameTransport {
   destroy(): void;
 }
 
+/** Reserved recipient used for the shared pass-and-play screen. Secrets stay hidden. */
+const SHARED_TABLE = "__SHARED_TABLE__";
+
 export class LocalTransport implements GameTransport {
   localPlayerId = "human";
   state: ClientStateProjection | null = null;
@@ -20,6 +23,9 @@ export class LocalTransport implements GameTransport {
   private server: ServerState;
   private botTimers: ReturnType<typeof setTimeout>[] = [];
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When true, this is a same-device pass-and-play table: humans act manually,
+   *  secrets are hidden on the shared screen, and there are no auto timeouts on human turns. */
+  private tableMode = false;
 
   constructor() {
     this.server = createLobby("LOCAL");
@@ -44,10 +50,77 @@ export class LocalTransport implements GameTransport {
 
   private emit(e: ServerEvent) { for (const l of this.listeners) l(e); }
 
+  /** Projection shown on the shared pass-and-play screen (secrets hidden during human turns). */
   private broadcast() {
-    const proj = projectStateForPlayer(this.server, this.localPlayerId);
+    const recipient = this.tableMode ? SHARED_TABLE : this.localPlayerId;
+    const proj = projectStateForPlayer(this.server, recipient);
     this.state = proj;
     this.emit({ type: "STATE_SYNC", state: proj });
+  }
+
+  /** Projection for a single player (used by the privacy curtain to reveal a secret roll). */
+  getPlayerView(playerId: string): ClientStateProjection | null {
+    return projectStateForPlayer(this.server, playerId);
+  }
+
+  /** Enable / disable same-device pass-and-play mode. */
+  setTableMode(enabled: boolean) {
+    this.tableMode = enabled;
+    this.broadcast();
+  }
+
+  isTableMode() { return this.tableMode; }
+
+  /** Add a human player to the lobby roster (pass-and-play). Lobby only, max 6. */
+  addHumanPlayer(id: string, name: string, avatarColor: string) {
+    if (this.server.phase !== "LOBBY") return;
+    if (this.server.players.length >= 6) return;
+    if (this.server.players.some(p => p.id === id)) return;
+    const clean = name.trim().slice(0, 20) || "Player";
+    const p: PlayerPublic = { id, name: clean, avatarColor, isBot: false, position: 1, hasShield: false, connected: true, isHost: false };
+    this.server = addPlayerToLobby(this.server, p);
+    this.broadcast();
+  }
+
+  /** Rename a player in the lobby. Lobby only. */
+  renamePlayer(id: string, name: string) {
+    if (this.server.phase !== "LOBBY") return;
+    const clean = name.trim().slice(0, 20) || "Player";
+    this.server = {
+      ...this.server,
+      players: this.server.players.map(p => p.id === id ? { ...p, name: clean } : p),
+    };
+    this.broadcast();
+  }
+
+  /** Let playerId call CAP during CHALLENGING (pass-and-play device hand-off). */
+  callCapAs(playerId: string) {
+    if (this.server.phase !== "CHALLENGING") return;
+    this.server = callCap(this.server, playerId);
+    this.broadcast();
+    this.checkResolve();
+  }
+
+  /** Let playerId pass during CHALLENGING (pass-and-play device hand-off). */
+  passChallengeAs(playerId: string) {
+    if (this.server.phase !== "CHALLENGING") return;
+    this.server = passChallenge(this.server, playerId);
+    this.broadcast();
+    this.checkResolve();
+  }
+
+  /** Every non-bot, non-active player passes the challenge. */
+  passAllHumans() {
+    if (this.server.phase !== "CHALLENGING") return;
+    let s = this.server;
+    for (const p of this.server.players) {
+      if (p.isBot || p.id === s.turn.playerId) continue;
+      if (s.turn.passedPlayerIds.includes(p.id)) continue;
+      s = passChallenge(s, p.id);
+    }
+    this.server = s;
+    this.broadcast();
+    this.checkResolve();
   }
 
   private clearTimers() {
@@ -59,6 +132,21 @@ export class LocalTransport implements GameTransport {
   private schedulePhaseTimeout() {
     this.clearTimers();
     if (this.server.phase === "LOBBY" || this.server.phase === "GAME_OVER") return;
+    // Auto-resolution phases always run on a timer.
+    if (this.server.phase === "REVEALING" || this.server.phase === "RESOLVING") {
+      const ms = this.server.turn.phaseEndsAt - Date.now();
+      this.phaseTimer = setTimeout(() => {
+        this.server = applyTimeout(this.server);
+        this.broadcast();
+        this.schedulePhaseTimeout();
+        this.scheduleBots();
+      }, Math.max(0, ms));
+      return;
+    }
+    // Pass & Play: humans act manually during ROLLING / DECLARING / CHALLENGING.
+    // Bots act via scheduleBots. No auto-timeout on human turns.
+    if (this.tableMode) return;
+    // Solo / bots: auto-timeout decision phases.
     const ms = this.server.turn.phaseEndsAt - Date.now();
     this.phaseTimer = setTimeout(() => {
       this.server = applyTimeout(this.server);
@@ -164,6 +252,17 @@ export class LocalTransport implements GameTransport {
     return this.server.players.find(p => p.id === id)?.botPersona ?? null;
   }
 
+  private currentActor(): string {
+    return this.tableMode ? this.server.turn.playerId : this.localPlayerId;
+  }
+
+  private canAct(playerId: string): boolean {
+    if (this.server.phase === "LOBBY" || this.server.phase === "GAME_OVER") return false;
+    if (this.server.turn.playerId !== playerId) return false;
+    if (this.tableMode) return !this.isBot(playerId); // humans act manually in pass-and-play
+    return playerId === this.localPlayerId;
+  }
+
   send(ev: ClientEvent): void {
     switch (ev.type) {
       case "UPDATE_SETTINGS":
@@ -193,25 +292,37 @@ export class LocalTransport implements GameTransport {
         break;
       case "ROLL_DIE":
         if (this.server.phase === "ROLLING") {
-          const r = 1 + Math.floor(Math.random() * 6);
-          this.server = applyRoll(this.server, this.localPlayerId, r);
+          const actor = this.currentActor();
+          if (this.canAct(actor)) {
+            const r = 1 + Math.floor(Math.random() * 6);
+            this.server = applyRoll(this.server, actor, r);
+          }
         }
         break;
       case "DECLARE_ROLL":
         if (this.server.phase === "DECLARING") {
-          this.server = declareRoll(this.server, this.localPlayerId, ev.claimedRoll);
+          const actor = this.currentActor();
+          if (this.canAct(actor)) {
+            this.server = declareRoll(this.server, actor, ev.claimedRoll);
+          }
         }
         break;
       case "CALL_CAP":
         if (this.server.phase === "CHALLENGING") {
-          this.server = callCap(this.server, this.localPlayerId);
-          this.checkResolve();
+          const actor = this.currentActor();
+          if (this.canAct(actor)) {
+            this.server = callCap(this.server, actor);
+            this.checkResolve();
+          }
         }
         break;
       case "PASS_CHALLENGE":
         if (this.server.phase === "CHALLENGING") {
-          this.server = passChallenge(this.server, this.localPlayerId);
-          this.checkResolve();
+          const actor = this.currentActor();
+          if (this.canAct(actor)) {
+            this.server = passChallenge(this.server, actor);
+            this.checkResolve();
+          }
         }
         break;
       case "SEND_REACTION":

@@ -18,6 +18,12 @@ interface Props {
   onReturnLobby: () => void;
   isOnline?: boolean;
   isHost?: boolean;
+  /** Pass & Play: same-device table mode */
+  isPassAndPlay?: boolean;
+  onCallCapAs?: (playerId: string) => void;
+  onPassAs?: (playerId: string) => void;
+  onPassAllHumans?: () => void;
+  timersPaused?: boolean;
 }
 
 function describeJump(sq: number, boardSize: ClientStateProjection["boardSize"]): string {
@@ -42,6 +48,11 @@ export default function ActionBar({
   onReturnLobby,
   isOnline = false,
   isHost = true,
+  isPassAndPlay = false,
+  onCallCapAs,
+  onPassAs,
+  onPassAllHumans,
+  timersPaused = false,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const [receiptStatus, setReceiptStatus] = useState<string | null>(null);
@@ -74,14 +85,24 @@ export default function ActionBar({
   const timerColor =
     pct > 50 ? "from-emerald-400 to-emerald-500" : pct > 24 ? "from-amber-400 to-orange-500" : "from-rose-500 to-red-600";
 
-  const TimerBar = () => (
-    <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden mb-2.5">
-      <div
-        className={`h-full rounded-full bg-gradient-to-r ${timerColor} transition-[width] duration-75 ease-linear`}
-        style={{ width: `${pct}%` }}
-      />
-    </div>
-  );
+  const TimerBar = () => {
+    if (timersPaused) {
+      return (
+        <div className="flex items-center gap-2.5 px-3 py-2 rounded-full bg-white/[0.04] border border-white/10">
+          <span className="w-2.5 h-2.5 rounded-full animate-pulse" style={{ backgroundColor: active?.avatarColor ?? "#fbbf24" }} />
+          <span className="text-[10px] font-bold text-amber-300 uppercase">Human turn — no timer</span>
+        </div>
+      );
+    }
+    return (
+      <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden mb-2.5">
+        <div
+          className={`h-full rounded-full bg-gradient-to-r ${timerColor} transition-[width] duration-75 ease-linear`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    );
+  };
 
   if (state.phase === "GAME_OVER") {
     const winner = state.players.find((p) => p.id === (state.receipt?.winnerId ?? state.winnerId));
@@ -272,6 +293,9 @@ export default function ActionBar({
         const jumpText = describeJump(landing, state.boardSize);
         const alreadyPassed = state.turn.passedPlayerIds.includes(localPlayerId);
         const secs = Math.max(0, Math.ceil(rawLeft / 1000));
+        const humans = state.players.filter((p) => !p.isBot && p.id !== state.turn.playerId);
+        const currentDecider = humans.find((p) => !state.turn.passedPlayerIds.includes(p.id));
+        const isDecider = isPassAndPlay && currentDecider?.id === localPlayerId;
 
         return (
           <div>
@@ -295,29 +319,98 @@ export default function ActionBar({
               </div>
             </div>
 
-            {isMyTurn ? (
-              <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
-                Holding breath… {state.turn.passedPlayerIds.length}/{Math.max(1, state.players.length - 1)} passed
-              </div>
-            ) : alreadyPassed ? (
-              <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
-                You passed — waiting for table ({secs}s)…
-              </div>
+            {isPassAndPlay ? (
+              <>
+                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 text-center">
+                  Challengers — pass to decide
+                </div>
+                <div className="grid grid-cols-2 gap-2 mb-3">
+                  {humans.map((p) => {
+                    const passed = state.turn.passedPlayerIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        disabled={passed || isDecider}
+                        onClick={() => {
+                          if (isDecider && p.id === localPlayerId) return;
+                          if (onPassAs) onPassAs(p.id);
+                        }}
+                        className={`btn-tactile py-2.5 rounded-xl border font-black text-xs tracking-wide ${
+                          passed
+                            ? "bg-white/[0.04] border-white/10 text-slate-400"
+                            : isDecider
+                              ? "bg-white/[0.06] border-amber-400/60 text-amber-200"
+                              : "bg-white/[0.04] border-white/10 text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        {passed ? "Passed" : p.name.split(" ")[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {isDecider ? (
+                  <>
+                    <div className="grid grid-cols-[1.35fr_1fr] gap-2 mb-2">
+                      <button
+                        onClick={() => onCallCapAs && onCallCapAs(localPlayerId)}
+                        className="btn-tactile py-3 rounded-2xl bg-gradient-to-b from-rose-500 to-rose-700 border-b-4 border-rose-950 text-white font-black text-base tracking-wide shadow-[0_8px_22px_rgba(244,63,94,0.42)]"
+                      >
+                        CAP!
+                      </button>
+                      <button
+                        onClick={() => onPassAs && onPassAs(localPlayerId)}
+                        className="btn-tactile py-3 rounded-2xl bg-slate-800 border-b-4 border-slate-950 text-slate-200 font-bold text-sm"
+                      >
+                        PASS
+                      </button>
+                    </div>
+                    {onPassAllHumans && (
+                      <button
+                        onClick={onPassAllHumans}
+                        className="w-full py-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs font-bold text-slate-300 hover:text-white"
+                      >
+                        All Humans Pass →
+                      </button>
+                    )}
+                  </>
+                ) : alreadyPassed ? (
+                  <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
+                    You passed — waiting for table ({secs}s)…
+                  </div>
+                ) : (
+                  <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
+                    Waiting for {currentDecider?.name ?? "table"}… {state.turn.passedPlayerIds.length}/{humans.length} passed
+                  </div>
+                )}
+              </>
             ) : (
-              <div className="grid grid-cols-[1.35fr_1fr] gap-2">
-                <button
-                  onClick={onCallCap}
-                  className="btn-tactile py-3 rounded-2xl bg-gradient-to-b from-rose-500 to-rose-700 border-b-4 border-rose-950 text-white font-black text-base tracking-wide shadow-[0_8px_22px_rgba(244,63,94,0.42)]"
-                >
-                  CAP!
-                </button>
-                <button
-                  onClick={onPass}
-                  className="btn-tactile py-3 rounded-2xl bg-slate-800 border-b-4 border-slate-950 text-slate-200 font-bold text-sm"
-                >
-                  PASS
-                </button>
-              </div>
+              <>
+                {isMyTurn ? (
+                  <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
+                    Holding breath… {state.turn.passedPlayerIds.length}/{Math.max(1, state.players.length - 1)} passed
+                  </div>
+                ) : alreadyPassed ? (
+                  <div className="text-center text-xs font-bold text-slate-400 py-2 rounded-xl bg-white/[0.03] border border-white/10">
+                    You passed — waiting for table ({secs}s)…
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[1.35fr_1fr] gap-2">
+                    <button
+                      onClick={onCallCap}
+                      className="btn-tactile py-3 rounded-2xl bg-gradient-to-b from-rose-500 to-rose-700 border-b-4 border-rose-950 text-white font-black text-base tracking-wide shadow-[0_8px_22px_rgba(244,63,94,0.42)]"
+                    >
+                      CAP!
+                    </button>
+                    <button
+                      onClick={onPass}
+                      className="btn-tactile py-3 rounded-2xl bg-slate-800 border-b-4 border-slate-950 text-slate-200 font-bold text-sm"
+                    >
+                      PASS
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         );
