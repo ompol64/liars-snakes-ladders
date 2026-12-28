@@ -562,6 +562,21 @@ export default function App() {
                 local.send({ type: "START_GAME" });
               }
             }}
+            onSwitchSolo={() => {
+              const local = transportRef.current as LocalTransport;
+              local.setTableMode("solo");
+              ["greg", "priya", "p1", "p2"].forEach((id) => local.send({ type: "REMOVE_PLAYER", targetId: id }));
+              local.addHumanPlayer("human", "You", AVATAR_COLORS[0]);
+              local.addHumanPlayer("greg", "Greedy Greg", "#f59e0b");
+              local.addHumanPlayer("priya", "Paranoid Priya", "#10b981");
+            }}
+            onSwitchPnp={() => {
+              const local = transportRef.current as LocalTransport;
+              local.setTableMode("pass_and_play");
+              ["greg", "priya", "human"].forEach((id) => local.send({ type: "REMOVE_PLAYER", targetId: id }));
+              local.addHumanPlayer("p1", "Player 1", AVATAR_COLORS[0]);
+              local.addHumanPlayer("p2", "Player 2", AVATAR_COLORS[1]);
+            }}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onLeaveRoom={handleLeaveRoom}

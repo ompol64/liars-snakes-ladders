@@ -32,6 +32,8 @@ interface Props {
   onRemovePlayer: (id: string) => void;
   onStartPnp: () => void;
   onStart: () => void;
+  onSwitchSolo: () => void;
+  onSwitchPnp: () => void;
   onCreateRoom: (name: string) => void;
   onJoinRoom: (code: string, name: string) => void;
   onLeaveRoom: () => void;
@@ -63,6 +65,8 @@ export default function Lobby({
   onRemovePlayer,
   onStartPnp,
   onStart,
+  onSwitchSolo,
+  onSwitchPnp,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -287,7 +291,10 @@ export default function Lobby({
       {/* Mode Switch */}
       <div className="grid grid-cols-3 p-1 rounded-2xl bg-white/[0.045] border border-white/10">
         <button
-          onClick={() => setTab("solo")}
+          onClick={() => {
+            setTab("solo");
+            onSwitchSolo();
+          }}
           className={`py-2 rounded-xl text-xs font-black transition ${
             tab === "solo" ? "bg-amber-400 text-slate-950 shadow-sm" : "text-slate-300"
           }`}
@@ -295,7 +302,10 @@ export default function Lobby({
           Solo vs Bots
         </button>
         <button
-          onClick={() => setTab("pass_and_play")}
+          onClick={() => {
+            setTab("pass_and_play");
+            onSwitchPnp();
+          }}
           className={`py-2 rounded-xl text-xs font-black transition ${
             tab === "pass_and_play"
               ? "bg-rose-500 text-white shadow-sm"
