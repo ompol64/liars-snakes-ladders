@@ -9,7 +9,7 @@ function setupTwoPlayerPnp(t: LocalTransport) {
   removeDefaults(t);
   t.addHumanPlayer("alice", "Alice", "#7c3aed");
   t.addHumanPlayer("bob", "Bob", "#f59e0b");
-  t.setTableMode(true);
+  t.setTableMode("pass_and_play");
   t.send({ type: "START_GAME" });
   return { alice: "alice", bob: "bob" };
 }

@@ -23,9 +23,10 @@ export class LocalTransport implements GameTransport {
   private server: ServerState;
   private botTimers: ReturnType<typeof setTimeout>[] = [];
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
-  /** When true, this is a same-device pass-and-play table: humans act manually,
-   *  secrets are hidden on the shared screen, and there are no auto timeouts on human turns. */
-  private tableMode = false;
+  /** "off" = no pass-and-play (solo/bots auto-timeout). "solo" = local solo table.
+   *  "pass_and_play" = same-device table: humans act manually, secrets hidden on
+   *  the shared screen, no auto timeouts on human turns. */
+  private tableMode: "off" | "solo" | "pass_and_play" = "solo";
 
   constructor() {
     this.server = createLobby("LOCAL");
@@ -52,7 +53,7 @@ export class LocalTransport implements GameTransport {
 
   /** Projection shown on the shared pass-and-play screen (secrets hidden during human turns). */
   private broadcast() {
-    const recipient = this.tableMode ? SHARED_TABLE : this.localPlayerId;
+    const recipient = this.tableMode === "pass_and_play" ? SHARED_TABLE : this.localPlayerId;
     const proj = projectStateForPlayer(this.server, recipient);
     this.state = proj;
     this.emit({ type: "STATE_SYNC", state: proj });
@@ -64,12 +65,13 @@ export class LocalTransport implements GameTransport {
   }
 
   /** Enable / disable same-device pass-and-play mode. */
-  setTableMode(enabled: boolean) {
-    this.tableMode = enabled;
+  setTableMode(mode: "off" | "solo" | "pass_and_play") {
+    this.tableMode = mode;
     this.broadcast();
   }
 
-  isTableMode() { return this.tableMode; }
+  isTableMode() { return this.tableMode !== "off"; }
+  isPassAndPlay() { return this.tableMode === "pass_and_play"; }
 
   /** Add a human player to the lobby roster (pass-and-play). Lobby only, max 6. */
   addHumanPlayer(id: string, name: string, avatarColor: string) {
@@ -145,7 +147,7 @@ export class LocalTransport implements GameTransport {
     }
     // Pass & Play: humans act manually during ROLLING / DECLARING / CHALLENGING.
     // Bots act via scheduleBots. No auto-timeout on human turns.
-    if (this.tableMode) return;
+    if (this.tableMode === "pass_and_play") return;
     // Solo / bots: auto-timeout decision phases.
     const ms = this.server.turn.phaseEndsAt - Date.now();
     this.phaseTimer = setTimeout(() => {
@@ -253,13 +255,13 @@ export class LocalTransport implements GameTransport {
   }
 
   private currentActor(): string {
-    return this.tableMode ? this.server.turn.playerId : this.localPlayerId;
+    return this.tableMode === "pass_and_play" ? this.server.turn.playerId : this.localPlayerId;
   }
 
   private canAct(playerId: string): boolean {
     if (this.server.phase === "LOBBY" || this.server.phase === "GAME_OVER") return false;
     if (this.server.turn.playerId !== playerId) return false;
-    if (this.tableMode) return !this.isBot(playerId); // humans act manually in pass-and-play
+    if (this.tableMode === "pass_and_play") return !this.isBot(playerId); // humans act manually in pass-and-play
     return playerId === this.localPlayerId;
   }
 

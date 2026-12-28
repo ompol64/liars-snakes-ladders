@@ -125,8 +125,7 @@ export default function App() {
     setLocalPlayerId(local.localPlayerId);
     setTicker("Solo table ready — bots are watching.");
 
-    const unsub = local.onEvent((event) => {
-      if (event.type === "STATE_SYNC") {
+    const unsub = local.onEvent((event) => {      if (event.type === "STATE_SYNC") {
         setState(event.state);
         setLocalPlayerId(local.localPlayerId);
       } else if (event.type === "BOT_QUIP") {
@@ -160,7 +159,8 @@ export default function App() {
     // Replace default solo roster with the chosen humans
     ["greg", "priya", "human"].forEach((id) => local.send({ type: "REMOVE_PLAYER", targetId: id }));
     players.forEach((p) => local.addHumanPlayer(p.id, p.name, p.avatarColor));
-    local.setTableMode(true);
+    local.setTableMode("pass_and_play");
+    local.send({ type: "START_GAME" });
 
     const unsub = local.onEvent((event) => {
       if (event.type === "STATE_SYNC") {
@@ -240,6 +240,15 @@ export default function App() {
       mountWs((ws) => {
         ws.resumeSavedSession(saved);
       });
+    } else if (!initialJoinCode) {
+      mountLocal();
+      const local = transportRef.current as LocalTransport;
+      local.setTableMode("pass_and_play");
+      local.send({ type: "REMOVE_PLAYER", targetId: "greg" });
+      local.send({ type: "REMOVE_PLAYER", targetId: "priya" });
+      local.send({ type: "REMOVE_PLAYER", targetId: "human" });
+      local.addHumanPlayer("p1", "Player 1", AVATAR_COLORS[0]);
+      local.addHumanPlayer("p2", "Player 2", AVATAR_COLORS[1]);
     } else {
       mountLocal();
     }
@@ -475,7 +484,7 @@ export default function App() {
 
         {/* Pass & Play privacy curtain: reveal only to the acting human, hidden from the shared screen. */}
         {transportRef.current instanceof LocalTransport &&
-          transportRef.current.isTableMode() &&
+          transportRef.current.isPassAndPlay() &&
           pnpCurtain && curtainPlayerId && state && (
           <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b18]/98">
             <div className="text-center px-6">
@@ -545,10 +554,12 @@ export default function App() {
             onStart={() => {
               if (mode === "online") {
                 send.send({ type: "START_GAME" });
-              } else if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+              } else if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
                 send.send({ type: "START_GAME" });
               } else {
                 mountLocal();
+                const local = transportRef.current as LocalTransport;
+                local.send({ type: "START_GAME" });
               }
             }}
             onCreateRoom={handleCreateRoom}
@@ -710,7 +721,7 @@ export default function App() {
                 selectedClaim={selectedClaim}
                 onSelectClaim={setSelectedClaim}
                 onRoll={() => {
-                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
                     // In pass-and-play the active human rolls on the shared screen;
                     // the curtain then reveals their secret roll privately.
                     send.send({ type: "ROLL_DIE" });
@@ -724,14 +735,14 @@ export default function App() {
                   setPnpCurtain(null);
                 }}
                 onCallCap={() => {
-                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
                     transportRef.current.callCapAs(localPlayerId);
                   } else {
                     send.send({ type: "CALL_CAP" });
                   }
                 }}
                 onPass={() => {
-                  if (transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()) {
+                  if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
                     transportRef.current.passChallengeAs(localPlayerId);
                   } else {
                     send.send({ type: "PASS_CHALLENGE" });
@@ -744,11 +755,11 @@ export default function App() {
                 }}
                 isOnline={mode === "online"}
                 isHost={localPlayer?.isHost ?? true}
-                isPassAndPlay={transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()}
+                isPassAndPlay={transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()}
                 onCallCapAs={(playerId: string) => transportRef.current instanceof LocalTransport && transportRef.current.callCapAs(playerId)}
                 onPassAs={(playerId: string) => transportRef.current instanceof LocalTransport && transportRef.current.passChallengeAs(playerId)}
                 onPassAllHumans={() => transportRef.current instanceof LocalTransport && transportRef.current.passAllHumans()}
-                timersPaused={transportRef.current instanceof LocalTransport && transportRef.current.isTableMode()}
+                timersPaused={transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()}
               />
             </div>
           </>
