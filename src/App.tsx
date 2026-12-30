@@ -598,7 +598,7 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <div className="flex gap-1.5 pb-0.5 flex-wrap">
                 {state.players.map((p) => {
                   const isTurn = p.id === state.turn.playerId && state.phase !== "GAME_OVER";
                   const isLeader = p.position === leaderPos && p.position > 1;
