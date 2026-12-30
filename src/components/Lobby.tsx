@@ -30,6 +30,8 @@ interface Props {
   onAddBot: (p: BotPersona) => void;
   onRenamePlayer: (id: string, name: string) => void;
   onRemovePlayer: (id: string) => void;
+  onRemoveBot: (id: string) => void;
+  onConfigurePassAndPlay: (humans: number, bots: number) => void;
   onStartPnp: () => void;
   onStart: () => void;
   onSwitchSolo: () => void;
@@ -65,6 +67,8 @@ export default function Lobby({
   onRemovePlayer,
   onStartPnp,
   onStart,
+  onRemoveBot,
+  onConfigurePassAndPlay,
   onSwitchSolo,
   onSwitchPnp,
   onCreateRoom,
@@ -89,8 +93,6 @@ export default function Lobby({
   const localPlayer = players.find((p) => p.id === localPlayerId);
   const isHost = mode === "local" ? true : (localPlayer?.isHost ?? false);
   const canStart = players.length >= 2;
-  const humanCount = players.filter((p) => !p.isBot).length;
-  const botCount = players.length - humanCount;
 
   const copyInvite = async () => {
     try {
@@ -420,13 +422,129 @@ export default function Lobby({
             PLAY VS BOTS
           </button>
         </>
-      ) : tab === "pass_and_play" ? (
-        <div className="flex flex-col gap-3">
-          <div>
-            <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">
-              Board Size & Speed
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
+      ) : tab === "pass_and_play" ? (() => {
+        const humans = players.filter((p) => !p.isBot);
+        const bots = players.filter((p) => p.isBot);
+        const humanCount = humans.length;
+        const botCount = bots.length;
+        const maxBots = 8 - humanCount;
+        const botsEnabled = botCount > 0;
+        const canAddBots = humanCount < 8;
+        const total = humanCount + botCount;
+
+        return (
+          <div className="flex flex-col gap-3">
+            <div>
+              <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">
+                How many real players?
+              </label>
+              <div className="grid grid-cols-7 gap-1">
+                {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => onConfigurePassAndPlay(n, botsEnabled ? Math.max(1, botCount) : 0)}
+                    className={`btn-tactile py-2 rounded-xl text-xs font-black transition ${
+                      humanCount === n
+                        ? "bg-amber-400 text-slate-950"
+                        : "bg-white/[0.04] text-slate-300 border border-white/10"
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">
+                Add bots?
+              </label>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  onClick={() => onConfigurePassAndPlay(humanCount, 0)}
+                  className={`btn-tactile py-2 rounded-xl text-xs font-black transition ${
+                    !botsEnabled ? "bg-amber-400 text-slate-950" : "bg-white/[0.04] text-slate-300 border border-white/10"
+                  }`}
+                >
+                  No
+                </button>
+                <button
+                  onClick={() => onConfigurePassAndPlay(humanCount, Math.max(1, botCount))}
+                  disabled={!canAddBots}
+                  className={`btn-tactile py-2 rounded-xl text-xs font-black transition ${
+                    botsEnabled ? "bg-rose-500 text-white" : "bg-white/[0.04] text-slate-300 border border-white/10"
+                  } disabled:opacity-40`}
+                >
+                  Yes
+                </button>
+              </div>
+              {humanCount === 8 && (
+                <p className="text-[9px] text-slate-400 mt-1">Table full (8/8) — lower real players to add bots</p>
+              )}
+            </div>
+
+            {botsEnabled && (
+              <div>
+                <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">
+                  How many bots?
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => onConfigurePassAndPlay(humanCount, n)}
+                      className={`btn-tactile w-9 py-1.5 rounded-xl text-xs font-black transition ${
+                        botCount === n
+                          ? "bg-rose-500 text-white"
+                          : "bg-white/[0.04] text-slate-300 border border-white/10"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-center text-[11px] font-bold text-slate-300">
+              {botsEnabled
+                ? `${humanCount} Real + ${botCount} Bots = ${total} Players`
+                : `${humanCount} Real Players (No Bots)`}
+            </div>
+
+            <div className="flex flex-col gap-1 max-h-40 overflow-y-auto no-scrollbar">
+              {humans.map((p, idx) => (
+                <div key={p.id} className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/8">
+                  <span className="w-3 h-3 rounded-full shrink-0 ring-1 ring-white/20" style={{ backgroundColor: p.avatarColor }} />
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={p.name}
+                    onChange={(e) => onRenamePlayer(p.id, e.target.value)}
+                    className="flex-1 min-w-0 bg-transparent border-0 text-xs font-bold text-white placeholder-slate-500 focus:ring-0"
+                    placeholder={`Player ${idx + 1}`}
+                  />
+                </div>
+              ))}
+              {bots.map((p) => (
+                <div key={p.id} className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/8">
+                  <span className="w-3 h-3 rounded-full shrink-0 ring-1 ring-white/20" style={{ backgroundColor: p.avatarColor }} />
+                  <span className="flex-1 text-xs font-bold text-white truncate">{p.name}</span>
+                  <span className="text-[9px] text-slate-400 font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.03] border border-white/10">
+                    {p.botPersona}
+                  </span>
+                  <button
+                    onClick={() => onRemoveBot(p.id)}
+                    className="text-[9px] font-bold text-rose-300 hover:text-rose-200 shrink-0"
+                    aria-label={`Remove ${p.name}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 mt-1">
               {([64, 100] as BoardSize[]).map((bs) => (
                 <button
                   key={bs}
@@ -440,70 +558,19 @@ export default function Lobby({
                 </button>
               ))}
             </div>
-          </div>
 
-          {/* Player roster */}
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 px-1">
-              <span>PLAYERS ({players.length}/6)</span>
-              <span className="text-[10px]">{humanCount} human {botCount} bot{botCount !== 1 ? "s" : ""}</span>
-            </div>
-            {players.map((p) => (
-              <div
-                key={p.id}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/8"
-              >
-                <span className="w-3 h-3 rounded-full shrink-0 ring-1 ring-white/20" style={{ backgroundColor: p.avatarColor }} />
-                <input
-                  type="text"
-                  maxLength={20}
-                  value={p.name}
-                  onChange={(e) => onRenamePlayer(p.id, e.target.value)}
-                  className="flex-1 min-w-0 bg-transparent border-0 text-xs font-bold text-white placeholder-slate-500 focus:ring-0 focus:border-0 disabled:text-slate-500"
-                  placeholder={p.isBot ? PERSONAS.find((x) => x.id === p.botPersona)?.label : ""}
-                  readOnly={p.isBot}
-                />
-                <span className="text-[9px] text-slate-400 font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.03] border border-white/10">
-                  {p.isBot ? "bot" : "human"}
-                </span>
-                {players.length > 2 && !p.isBot && (
-                  <button
-                    onClick={() => onRemovePlayer(p.id)}
-                    className="text-[9px] font-bold text-rose-300 hover:text-rose-200 shrink-0"
-                    aria-label={`Remove ${p.name}`}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* Bot pills */}
-          <div className="flex flex-wrap gap-1">
-            {PERSONAS.map((per) => (
+            <div className="mt-auto pt-1">
               <button
-                key={per.id}
-                disabled={players.length >= 6}
-                onClick={() => onAddBot(per.id)}
-                className="btn-tactile flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/8 text-xs font-bold text-slate-200 disabled:opacity-40"
+                onClick={() => onStartPnp()}
+                disabled={players.length < 2}
+                className="btn-tactile w-full py-3 rounded-2xl bg-gradient-to-r from-rose-400 to-fuchsia-600 border-b-4 border-rose-900 text-white font-black text-base tracking-wide shadow-[0_10px_28px_rgba(244,63,94,0.4)] disabled:opacity-45"
               >
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: per.dot }} />+ {per.label} bot
+                {players.length < 2 ? "Need 2+ Players" : "START PASS & PLAY"}
               </button>
-            ))}
+            </div>
           </div>
-
-          <div className="mt-auto pt-1">
-            <button
-              onClick={() => onStartPnp()}
-              disabled={players.length < 2}
-              className="btn-tactile w-full py-3 rounded-2xl bg-gradient-to-r from-rose-400 to-fuchsia-600 border-b-4 border-rose-900 text-white font-black text-base tracking-wide shadow-[0_10px_28px_rgba(244,63,94,0.4)] disabled:opacity-45"
-            >
-              {players.length < 2 ? "Need 2+ Players" : "START PASS & PLAY"}
-            </button>
-          </div>
-        </div>
-      ) : (
+        );
+      })() : (
         <div className="flex flex-col gap-3">
           <div>
             <label className="block text-[10px] font-black tracking-widest text-slate-400 uppercase mb-1">

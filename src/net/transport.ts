@@ -27,6 +27,17 @@ export class LocalTransport implements GameTransport {
    *  "pass_and_play" = same-device table: humans act manually, secrets hidden on
    *  the shared screen, no auto timeouts on human turns. */
   private tableMode: "off" | "solo" | "pass_and_play" = "solo";
+  private passAndPlayColors = [
+    "#8b5cf6", "#e11d48", "#059669", "#2563eb", "#ea580c", "#db2777", "#65a30d", "#0d9488",
+  ];
+  private botPool: { name: string; persona: BotPersona }[] = [
+    { name: "Greedy Greg", persona: "greedy" },
+    { name: "Paranoid Priya", persona: "paranoid" },
+    { name: "Chaos Kai", persona: "chaos" },
+    { name: "Greedy Gabe", persona: "greedy" },
+    { name: "Paranoid Pia", persona: "paranoid" },
+    { name: "Chaos Cleo", persona: "chaos" },
+  ];
 
   constructor() {
     this.server = createLobby("LOCAL");
@@ -64,9 +75,90 @@ export class LocalTransport implements GameTransport {
     return projectStateForPlayer(this.server, playerId);
   }
 
+  /** Configure the Pass & Play roster: `humanCount` humans (2–8), `botCount` bots (0 to 8-humanCount).
+   *  Preserves typed human names and existing bots; truncates/appends as needed. */
   /** Enable / disable same-device pass-and-play mode. */
   setTableMode(mode: "off" | "solo" | "pass_and_play") {
     this.tableMode = mode;
+    this.broadcast();
+  }
+
+  /** Configure the Pass & Play roster: `humanCount` humans (2–8), `botCount` bots (0 to 8-humanCount).
+   *  Preserves typed human names and existing bots; truncates/appends with unused names & colors. */
+  configurePassAndPlay(humanCount: number, botCount: number) {
+    if (this.server.phase !== "LOBBY") return;
+    const hc = Math.max(2, Math.min(8, Math.round(humanCount)));
+    const maxBots = 8 - hc;
+    const bc = Math.max(0, Math.min(maxBots, Math.round(botCount)));
+
+    const existingHumans = this.server.players.filter((pl) => !pl.isBot);
+    const newHumans: PlayerPublic[] = [];
+    for (let i = 0; i < hc; i++) {
+      const existing = existingHumans[i];
+      const name = existing?.name?.trim() || `Player ${i + 1}`;
+      const color = this.passAndPlayColors[i % this.passAndPlayColors.length];
+      newHumans.push({
+        id: `p${i + 1}`,
+        name,
+        avatarColor: color,
+        isBot: false,
+        position: 1,
+        hasShield: false,
+        connected: true,
+        isHost: false,
+      });
+    }
+
+    const existingBots = this.server.players.filter((pl) => pl.isBot);
+    const newBots: PlayerPublic[] = existingBots.slice(0, bc).map((b) => ({ ...b }));
+    const usedNames = new Set(newBots.map((b) => b.name));
+    const usedColors = new Set([...newHumans, ...newBots].map((pl) => pl.avatarColor));
+
+    while (newBots.length < bc) {
+      const pick = this.botPool.find((entry) => !usedNames.has(entry.name)) ?? this.botPool[newBots.length % this.botPool.length];
+      let name = pick.name;
+      let suffix = 1;
+      while (usedNames.has(name)) {
+        name = `${pick.name} ${suffix++}`;
+      }
+      usedNames.add(name);
+      const color = this.passAndPlayColors.find((c) => !usedColors.has(c)) ?? this.passAndPlayColors[(newHumans.length + newBots.length) % this.passAndPlayColors.length];
+      usedColors.add(color);
+      newBots.push({
+        id: `bot${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        avatarColor: color,
+        isBot: true,
+        botPersona: pick.persona,
+        position: 1,
+        hasShield: false,
+        connected: true,
+        isHost: false,
+      });
+    }
+
+    let next = { ...this.server, players: [] as PlayerPublic[], stats: {} as typeof this.server.stats };
+    for (const pl of [...newHumans, ...newBots]) {
+      next = addPlayerToLobby(next, pl);
+    }
+    this.server = next;
+    this.tableMode = "pass_and_play";
+    this.broadcast();
+  }
+
+  /** Remove a single Pass & Play bot by ID (lobby only). */
+  removePassAndPlayBot(botId: string) {
+    if (this.server.phase !== "LOBBY") return;
+    if (this.server.players.length <= 2) return;
+    const target = this.server.players.find((pl) => pl.id === botId);
+    if (!target || !target.isBot) return;
+    const nextStats = { ...this.server.stats };
+    delete nextStats[botId];
+    this.server = {
+      ...this.server,
+      players: this.server.players.filter((pl) => pl.id !== botId),
+      stats: nextStats,
+    };
     this.broadcast();
   }
 

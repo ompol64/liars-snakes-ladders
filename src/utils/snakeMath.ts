@@ -97,6 +97,48 @@ export function getPawnOffsets(count: number, spread: number): Point[] {
       { x: s, y: s },
     ];
   }
+  if (count === 5) {
+    return [
+      { x: -spread * 1.25, y: -spread * 0.25 },
+      { x: 0, y: -spread * 0.25 },
+      { x: spread * 1.25, y: -spread * 0.25 },
+      { x: -spread * 0.65, y: spread * 1.05 },
+      { x: spread * 0.65, y: spread * 1.05 },
+    ];
+  }
+  if (count === 6) {
+    return [
+      { x: -spread * 1.25, y: -spread * 0.25 },
+      { x: 0, y: -spread * 0.25 },
+      { x: spread * 1.25, y: -spread * 0.25 },
+      { x: -spread * 1.25, y: spread * 1.05 },
+      { x: 0, y: spread * 1.05 },
+      { x: spread * 1.25, y: spread * 1.05 },
+    ];
+  }
+  if (count === 7) {
+    return [
+      { x: -spread * 1.1, y: -spread * 0.15 },
+      { x: 0, y: -spread * 0.15 },
+      { x: spread * 1.1, y: -spread * 0.15 },
+      { x: -spread * 1.65, y: spread * 1.1 },
+      { x: -spread * 0.55, y: spread * 1.1 },
+      { x: spread * 0.55, y: spread * 1.1 },
+      { x: spread * 1.65, y: spread * 1.1 },
+    ];
+  }
+  if (count === 8) {
+    return [
+      { x: -spread * 1.65, y: -spread * 0.15 },
+      { x: -spread * 0.55, y: -spread * 0.15 },
+      { x: spread * 0.55, y: -spread * 0.15 },
+      { x: spread * 1.65, y: -spread * 0.15 },
+      { x: -spread * 1.65, y: spread * 1.1 },
+      { x: -spread * 0.55, y: spread * 1.1 },
+      { x: spread * 0.55, y: spread * 1.1 },
+      { x: spread * 1.65, y: spread * 1.1 },
+    ];
+  }
   return Array.from({ length: count }, (_, i) => {
     const angle = (i / count) * Math.PI * 2 - Math.PI / 2;
     return { x: Math.cos(angle) * spread * 1.15, y: Math.sin(angle) * spread * 1.15 };

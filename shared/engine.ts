@@ -30,6 +30,7 @@ export function updateLobbySettings(s: ServerState, boardSize: BoardSize, turnSp
 
 export function addPlayerToLobby(s: ServerState, p: PlayerPublic): ServerState {
   if (s.phase !== "LOBBY") return s;
+  if (s.players.length >= 8) return s;
   return { ...s, players: [...s.players, p], stats: { ...s.stats, [p.id]: emptyStats() } };
 }
 

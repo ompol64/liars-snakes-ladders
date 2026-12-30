@@ -146,3 +146,84 @@ describe("LocalTransport Pass & Play", () => {
     t.destroy();
   });
 });
+
+describe("Pass & Play 2–8 roster & per-bot removal", () => {
+  type MiniState = {
+    phase: string;
+    players: { id: string; name: string; avatarColor: string; isBot: boolean; position: number }[];
+  };
+  function captureState(t: LocalTransport): () => MiniState {
+    const box: { state: MiniState | null } = { state: null };
+    t.onEvent((e) => {
+      if (e.type === "STATE_SYNC") box.state = e.state;
+    });
+    return () => {
+      if (!box.state) throw new Error("No STATE_SYNC received");
+      return box.state;
+    };
+  }
+
+  it("clamps humanCount to 2..8 and botCount to 0..(8 - humanCount)", () => {
+    const t = new LocalTransport();
+    const get = captureState(t);
+
+    t.configurePassAndPlay(1, 0);
+    expect(get().players.filter((p) => !p.isBot)).toHaveLength(2);
+    expect(get().players.filter((p) => p.isBot)).toHaveLength(0);
+
+    t.configurePassAndPlay(8, 0);
+    expect(get().players).toHaveLength(8);
+    expect(new Set(get().players.map((p) => p.avatarColor)).size).toBe(8);
+
+    t.configurePassAndPlay(8, 2);
+    expect(get().players.filter((p) => !p.isBot)).toHaveLength(8);
+    expect(get().players.filter((p) => p.isBot)).toHaveLength(0);
+
+    t.configurePassAndPlay(5, 5);
+    expect(get().players.filter((p) => !p.isBot)).toHaveLength(5);
+    expect(get().players.filter((p) => p.isBot)).toHaveLength(3);
+  });
+
+  it("removes only the specified bot, refuses human IDs, and re-adds without duplicates", () => {
+    const t = new LocalTransport();
+    const get = captureState(t);
+
+    t.configurePassAndPlay(3, 3);
+    const initialBots = get().players.filter((p) => p.isBot);
+    const initialHumans = get().players.filter((p) => !p.isBot);
+    const middleBot = initialBots[1];
+
+    t.removePassAndPlayBot(initialHumans[0].id);
+    expect(get().players).toHaveLength(6);
+
+    t.removePassAndPlayBot(middleBot.id);
+    const afterRemove = get().players.filter((p) => p.isBot);
+    expect(afterRemove).toHaveLength(2);
+    expect(afterRemove.map((b) => b.id)).not.toContain(middleBot.id);
+    expect(afterRemove.map((b) => b.id)).toContain(initialBots[0].id);
+    expect(afterRemove.map((b) => b.id)).toContain(initialBots[2].id);
+
+    t.configurePassAndPlay(3, 3);
+    const afterReAdd = get().players.filter((p) => p.isBot);
+    expect(afterReAdd).toHaveLength(3);
+    expect(new Set(afterReAdd.map((b) => b.name)).size).toBe(3);
+
+    t.configurePassAndPlay(2, 1);
+    const soleBot = get().players.find((p) => p.isBot)!;
+    t.removePassAndPlayBot(soleBot.id);
+    expect(get().players.filter((p) => p.isBot)).toHaveLength(0);
+    expect(get().players.filter((p) => !p.isBot)).toHaveLength(2);
+  });
+
+  it("starts an 8-player Pass & Play match cleanly on square #1", () => {
+    const t = new LocalTransport();
+    const get = captureState(t);
+
+    t.configurePassAndPlay(5, 3);
+    expect(t.isPassAndPlay()).toBe(true);
+    t.send({ type: "START_GAME" });
+    expect(get().phase).toBe("ROLLING");
+    expect(get().players).toHaveLength(8);
+    expect(get().players.every((p) => p.position === 1)).toBe(true);
+  });
+});

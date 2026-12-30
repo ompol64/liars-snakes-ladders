@@ -143,44 +143,6 @@ export default function App() {
     cleanupTransportRef.current = unsub;
   };
 
-  const mountPnp = (players: { id: string; name: string; avatarColor: string }[]) => {
-    detachTransport();
-    const local = new LocalTransport();
-    transportRef.current = local;
-    setMode("local");
-    setOnlineStatus("idle");
-    setOnlinePending(false);
-    setRoomCodeLabel("PNP");
-    setLocalPlayerId(local.localPlayerId);
-    setPnpCurtain(null);
-    setCurtainPlayerId(null);
-    setTicker("Pass & Play — pass the device, no peeking.");
-
-    // Replace default solo roster with the chosen humans
-    ["greg", "priya", "human"].forEach((id) => local.send({ type: "REMOVE_PLAYER", targetId: id }));
-    players.forEach((p) => local.addHumanPlayer(p.id, p.name, p.avatarColor));
-    local.setTableMode("pass_and_play");
-    local.send({ type: "START_GAME" });
-
-    const unsub = local.onEvent((event) => {
-      if (event.type === "STATE_SYNC") {
-        setState(event.state);
-        setLocalPlayerId(local.localPlayerId);
-      } else if (event.type === "BOT_QUIP") {
-        setQuip({ botId: event.botId, text: event.text });
-        if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
-        quipTimerRef.current = setTimeout(() => setQuip(null), 2400);
-      } else if (event.type === "REACTION_BROADCAST") {
-        const offsetX = Math.floor(Math.random() * 140 - 70);
-        setReactions((r) => [...r, { id: event.id, emoji: event.emoji, fromId: event.fromId, offsetX }]);
-        playReaction();
-        const t = setTimeout(() => setReactions((r) => r.filter((x) => x.id !== event.id)), 1600);
-        reactionTimersRef.current.push(t);
-      }
-    });
-    cleanupTransportRef.current = unsub;
-  };
-
   const mountWs = (setup: (ws: WsTransport) => void) => {
     detachTransport();
     const ws = new WsTransport();
@@ -543,13 +505,25 @@ export default function App() {
                 : null
             }
             onRemovePlayer={(targetId: string) => send.send({ type: "REMOVE_PLAYER", targetId })}
+            onRemoveBot={(botId: string) =>
+              transportRef.current instanceof LocalTransport
+                ? transportRef.current.removePassAndPlayBot(botId)
+                : null
+            }
+            onConfigurePassAndPlay={(humans: number, bots: number) =>
+              transportRef.current instanceof LocalTransport
+                ? transportRef.current.configurePassAndPlay(humans, bots)
+                : null
+            }
             onStartPnp={() => {
-              const humans = state.players.filter((p) => !p.isBot).map((p) => ({
-                id: p.id,
-                name: p.name,
-                avatarColor: p.avatarColor,
-              }));
-              mountPnp(humans);
+              if (transportRef.current instanceof LocalTransport) {
+                transportRef.current.setTableMode("pass_and_play");
+                setRoomCodeLabel("PNP");
+                setPnpCurtain(null);
+                setCurtainPlayerId(null);
+                setTicker("Pass & Play — pass the device, no peeking.");
+                transportRef.current.send({ type: "START_GAME" });
+              }
             }}
             onStart={() => {
               if (mode === "online") {
@@ -557,9 +531,7 @@ export default function App() {
               } else if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
                 send.send({ type: "START_GAME" });
               } else {
-                mountLocal();
-                const local = transportRef.current as LocalTransport;
-                local.send({ type: "START_GAME" });
+                send.send({ type: "START_GAME" });
               }
             }}
             onSwitchSolo={() => {

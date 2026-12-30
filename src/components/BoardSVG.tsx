@@ -79,7 +79,7 @@ export default function BoardSVG({
     const out: { player: PlayerPublic; x: number; y: number; r: number }[] = [];
     for (const [sq, group] of bySquare) {
       const center = squareToXY(sq, boardSize, 800);
-      const scale = group.length === 1 ? 1 : group.length === 2 ? 0.84 : group.length <= 4 ? 0.72 : 0.62;
+      const scale = group.length === 1 ? 1 : group.length === 2 ? 0.84 : group.length <= 4 ? 0.72 : group.length <= 6 ? 0.5 : 0.45;
       const r = baseRadius * scale;
       const offsets = getPawnOffsets(group.length, cell * (group.length === 2 ? 0.22 : 0.2));
       group.forEach((player, i) => {

@@ -261,11 +261,18 @@ export async function renderReceiptPng(state: ClientStateProjection): Promise<Bl
     }
   });
 
-  // Stats table
+  // Stats table (scales dynamically for 6–8 players to stay clear of footer)
   const tableTop = 836;
-  const rowH = 62;
+  const count = Math.max(1, state.players.length);
+  const headerH = count > 5 ? 48 : 56;
+  const maxTableBottom = H - 118;
+  const rowH = count <= 5 ? 62 : Math.floor((maxTableBottom - tableTop - headerH) / count);
+  const nameFontPx = count <= 5 ? 24 : count === 6 ? 22 : count === 7 ? 20 : 18;
+  const statFontPx = count <= 5 ? 23 : count === 6 ? 21 : count === 7 ? 19 : 18;
+  const dotR = count <= 5 ? 10 : count <= 7 ? 8.5 : 7.5;
+  const yOff = Math.round(nameFontPx * 0.34);
   const tableW = W - 176;
-  roundRect(ctx, 88, tableTop, tableW, 56 + state.players.length * rowH, 22);
+  roundRect(ctx, 88, tableTop, tableW, headerH + state.players.length * rowH, 22);
   ctx.fillStyle = "rgba(15, 22, 46, 0.85)";
   ctx.fill();
   ctx.lineWidth = 1.8;
@@ -278,39 +285,39 @@ export async function renderReceiptPng(state: ClientStateProjection): Promise<Bl
   ctx.font = "800 17px ui-monospace, SFMono-Regular, monospace";
   headers.forEach((h, i) => {
     ctx.textAlign = i === 0 ? "left" : "center";
-    ctx.fillText(h, colsX[i], tableTop + 36);
+    ctx.fillText(h, colsX[i], tableTop + (count > 5 ? 31 : 36));
   });
 
   const sorted = [...state.players].sort((a, b) => b.position - a.position);
   sorted.forEach((p, i) => {
-    const y = tableTop + 56 + i * rowH;
+    const y = tableTop + headerH + i * rowH;
     if (i % 2 === 0) {
       ctx.fillStyle = "rgba(255,255,255,0.03)";
       ctx.fillRect(90, y, tableW - 4, rowH);
     }
     const s = receipt?.statsByPlayer[p.id] ?? emptyStats();
     ctx.beginPath();
-    ctx.arc(124, y + rowH / 2, 10, 0, Math.PI * 2);
+    ctx.arc(124, y + rowH / 2, dotR, 0, Math.PI * 2);
     ctx.fillStyle = p.avatarColor;
     ctx.fill();
 
     ctx.textAlign = "left";
     ctx.fillStyle = p.id === winner?.id ? "#fde68a" : "#f1f5f9";
-    ctx.font = "700 24px system-ui, -apple-system, sans-serif";
-    ctx.fillText(p.name.slice(0, 15), 148, y + rowH / 2 + 8);
+    ctx.font = `700 ${nameFontPx}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(p.name.slice(0, 15), 148, y + rowH / 2 + yOff);
 
     ctx.textAlign = "center";
-    ctx.font = "700 23px ui-monospace, SFMono-Regular, monospace";
+    ctx.font = `700 ${statFontPx}px ui-monospace, SFMono-Regular, monospace`;
     ctx.fillStyle = "#e2e8f0";
-    ctx.fillText(`#${p.position}`, colsX[1], y + rowH / 2 + 8);
+    ctx.fillText(`#${p.position}`, colsX[1], y + rowH / 2 + yOff);
     ctx.fillStyle = "#c084fc";
-    ctx.fillText(`${s.liesSucceeded}/${s.liesAttempted}`, colsX[2], y + rowH / 2 + 8);
+    ctx.fillText(`${s.liesSucceeded}/${s.liesAttempted}`, colsX[2], y + rowH / 2 + yOff);
     ctx.fillStyle = "#34d399";
-    ctx.fillText(`${s.bluffsCaught}`, colsX[3], y + rowH / 2 + 8);
+    ctx.fillText(`${s.bluffsCaught}`, colsX[3], y + rowH / 2 + yOff);
     ctx.fillStyle = "#22d3ee";
-    ctx.fillText(`${s.falseCaps}`, colsX[4], y + rowH / 2 + 8);
+    ctx.fillText(`${s.falseCaps}`, colsX[4], y + rowH / 2 + yOff);
     ctx.fillStyle = "#fbbf24";
-    ctx.fillText(`${s.laddersClimbed}`, colsX[5], y + rowH / 2 + 8);
+    ctx.fillText(`${s.laddersClimbed}`, colsX[5], y + rowH / 2 + yOff);
   });
 
   // Footer watermark
