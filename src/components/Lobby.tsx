@@ -152,6 +152,20 @@ export default function Lobby({
           >
             {copied ? "Invite Link Copied!" : "Copy Invite Link"}
           </button>
+          {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+            <button
+              onClick={async () => {
+                try {
+                  await navigator.share({ title: "Liars Snakes & Ladders", url: inviteUrl });
+                } catch {
+                  /* cancelled */
+                }
+              }}
+              className="btn-tactile mt-3 ml-2 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-violet-400/20 border border-violet-300/45 text-violet-200 text-xs font-black"
+            >
+              Share
+            </button>
+          )}
         </div>
 
         {onlineError && (
@@ -194,7 +208,7 @@ export default function Lobby({
 
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1">
-            <span>PLAYERS ({players.length}/6)</span>
+            <span>PLAYERS ({players.length}/8)</span>
             <span>{isHost ? "You are host" : "Guest"}</span>
           </div>
           {players.map((p) => (
@@ -235,7 +249,7 @@ export default function Lobby({
             {PERSONAS.map((per) => (
               <button
                 key={per.id}
-                disabled={players.length >= 6}
+                disabled={players.length >= 8}
                 onClick={() => onAddBot(per.id)}
                 className="btn-tactile flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 text-xs font-bold text-slate-200 disabled:opacity-40"
               >
@@ -407,7 +421,7 @@ export default function Lobby({
               <button
                 key={per.id}
                 onClick={() => onAddBot(per.id)}
-                disabled={players.length >= 6}
+                disabled={players.length >= 8}
                 className="btn-tactile flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 text-xs font-bold text-slate-200 disabled:opacity-40"
               >
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: per.dot }} />+ {per.label}

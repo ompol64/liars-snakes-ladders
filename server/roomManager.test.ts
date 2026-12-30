@@ -35,13 +35,13 @@ describe("RoomManager", () => {
     rm.destroy();
   });
 
-  it("rejects invalid code, full room (max 6), and join after start", () => {
+  it("rejects invalid code, full room (max 8), and join after start", () => {
     const rm = new RoomManager();
     const host = new MockSocket();
     expect(rm.joinRoom(new MockSocket(), "ZZZZZ", "Bob", "#000000").ok).toBe(false);
 
     const c = rm.createRoom(host, "Host", "#7c3aed");
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       expect(rm.joinRoom(new MockSocket(), c.roomCode, `P${i}`, "#10b981").ok).toBe(true);
     }
     expect(rm.joinRoom(new MockSocket(), c.roomCode, "Extra", "#f43f5e").ok).toBe(false);
@@ -142,5 +142,109 @@ describe("RoomManager", () => {
     expect(rm.rooms.size).toBe(0);
     expect(rm.clients.size).toBe(0);
     rm.destroy();
+  });
+
+  it("allows up to 8 players, rejects 9th, and assigns distinct avatar colors", () => {
+    const rm = new RoomManager();
+    const host = new MockSocket();
+    const c = rm.createRoom(host, "Host", "#7c3aed");
+    const colors = new Set<string>();
+    colors.add("#a78bfa"); // host color
+
+    for (let i = 0; i < 7; i++) {
+      const s = new MockSocket();
+      const j = rm.joinRoom(s, c.roomCode, `P${i}`, `#${i.toString(16).padStart(6, "0")}`);
+      expect(j.ok).toBe(true);
+    }
+    const state8 = rm.rooms.get(c.roomCode)!;
+    expect(state8.players).toHaveLength(8);
+    state8.players.forEach((p) => colors.add(p.avatarColor));
+    expect(colors.size).toBe(8); // all distinct
+
+    // 9th rejected
+    expect(rm.joinRoom(new MockSocket(), c.roomCode, "Extra", "#000000").ok).toBe(false);
+    rm.destroy();
+  });
+
+  it("hides actualRoll from non-active players during DECLARING and CHALLENGING", () => {
+    vi.useFakeTimers();
+    const rm = new RoomManager();
+    const s1 = new MockSocket();
+    const s2 = new MockSocket();
+    const s3 = new MockSocket();
+    const c1 = rm.createRoom(s1, "Alice", "#7c3aed");
+    rm.joinRoom(s2, c1.roomCode, "Bob", "#f59e0b");
+    rm.joinRoom(s3, c1.roomCode, "Carol", "#10b981");
+
+    rm.handleEvent(c1.playerId, { type: "START_GAME" });
+    const rollerId = rm.rooms.get(c1.roomCode)!.turn.playerId;
+    const otherIds = [c1.playerId, rm.rooms.get(c1.roomCode)!.players.find((p) => p.id !== rollerId && p.id !== c1.playerId)!.id].filter((id) => id !== rollerId);
+    const sRoller = rm.clients.get(rollerId)!.ws as MockSocket;
+    const sOther = rm.clients.get(otherIds[0])!.ws as MockSocket;
+
+    rm.handleEvent(rollerId, { type: "ROLL_DIE" });
+    // Roller sees actualRoll
+    expect(sRoller.lastState()?.turn.actualRoll).toBeDefined();
+    // Others don't
+    expect(sOther.lastState()?.turn.actualRoll).toBeUndefined();
+
+    const actual = sRoller.lastState()!.turn.actualRoll!;
+    const bluff = actual === 6 ? 5 : 6;
+    rm.handleEvent(rollerId, { type: "DECLARE_ROLL", claimedRoll: bluff });
+
+    // During CHALLENGING, non-challengers still don't see actualRoll
+    expect(sOther.lastState()?.turn.actualRoll).toBeUndefined();
+
+    rm.destroy();
+    vi.useRealTimers();
+  });
+
+  it("starts game, completes a full turn (honest, no challenge), and allows rematch", () => {
+    vi.useFakeTimers();
+    const rm = new RoomManager();
+    const s1 = new MockSocket();
+    const s2 = new MockSocket();
+    const c1 = rm.createRoom(s1, "Alice", "#7c3aed");
+    const c2 = rm.joinRoom(s2, c1.roomCode, "Bob", "#f59e0b");
+
+    rm.handleEvent(c1.playerId, { type: "START_GAME" });
+    let state = rm.rooms.get(c1.roomCode)!;
+    expect(state.phase).toBe("ROLLING");
+    expect(state.turnNumber).toBe(1);
+
+    // Alice rolls
+    const aliceId = state.turn.playerId;
+    const otherId = aliceId === c1.playerId ? c2.playerId! : c1.playerId;
+    rm.handleEvent(aliceId, { type: "ROLL_DIE" });
+
+    // Alice declares honestly
+    const actual = (rm.clients.get(aliceId)!.ws as MockSocket).lastState()!.turn.actualRoll!;
+    rm.handleEvent(aliceId, { type: "DECLARE_ROLL", claimedRoll: actual });
+
+    // Bob passes - this should synchronously resolve the turn
+    rm.handleEvent(otherId, { type: "PASS_CHALLENGE" });
+
+    // Check turn advanced (no timer needed for pass resolution)
+    state = rm.rooms.get(c1.roomCode)!;
+    expect(state.turnNumber).toBe(2);
+
+    // Test rematch: force GAME_OVER then rematch
+    const winningState = {
+      ...state,
+      phase: "GAME_OVER" as const,
+      winnerId: aliceId,
+      receipt: { statsByPlayer: state.stats, pettiestMoment: "", winnerId: aliceId, totalTurns: state.turnNumber },
+    };
+    rm.rooms.set(c1.roomCode, winningState);
+
+    // Host requests rematch
+    rm.handleEvent(c1.playerId, { type: "REMATCH" });
+    const rematched = rm.rooms.get(c1.roomCode)!;
+    expect(rematched.phase).toBe("ROLLING");
+    expect(rematched.turnNumber).toBe(1);
+    expect(rematched.winnerId).toBeNull();
+
+    rm.destroy();
+    vi.useRealTimers();
   });
 });

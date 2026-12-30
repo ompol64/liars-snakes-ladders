@@ -42,7 +42,7 @@ export class LocalTransport implements GameTransport {
   constructor() {
     this.server = createLobby("LOCAL");
     // default players
-    const human: PlayerPublic = { id: "human", name: "You", avatarColor: "#7c3aed", isBot: false, position: 1, hasShield: false, connected: true, isHost: true };
+    const human: PlayerPublic = { id: "human", name: "You", avatarColor: "#7232e0", isBot: false, position: 1, hasShield: false, connected: true, isHost: true };
     this.server = addPlayerToLobby(this.server, human);
     const greg: PlayerPublic = { id: "greg", name: "Greedy Greg", avatarColor: "#f59e0b", isBot: true, botPersona: "greedy", position: 1, hasShield: false, connected: true, isHost: false };
     this.server = addPlayerToLobby(this.server, greg);

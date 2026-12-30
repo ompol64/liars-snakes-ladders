@@ -36,7 +36,18 @@ interface RoomTimers {
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const VALID_PERSONAS: BotPersona[] = ["greedy", "paranoid", "chaos"];
 const REACTION_EMOJIS = ["🧢", "💀", "🔥", "😂"];
-const MAX_PLAYERS = 6;
+const HOST_COLOR = "#a78bfa";
+const AVATAR_COLORS: string[] = [
+  "#a78bfa", // violet
+  "#f59e0b", // amber
+  "#34d399", // emerald
+  "#f472b6", // pink
+  "#60a5fa", // blue
+  "#fb7185", // rose
+  "#facc15", // yellow
+  "#22d3ee", // cyan
+];
+const MAX_PLAYERS = 8;
 const OPEN = 1;
 
 function randId(prefix: string): string {
@@ -102,7 +113,7 @@ export class RoomManager {
     const host: PlayerPublic = {
       id: playerId,
       name: sanitizeName(rawName),
-      avatarColor: sanitizeColor(rawColor),
+      avatarColor: HOST_COLOR,
       isBot: false,
       position: 1,
       hasShield: false,
@@ -127,7 +138,7 @@ export class RoomManager {
     const state = this.rooms.get(roomCode);
     if (!state) return { ok: false, error: "Room not found." };
     if (state.phase !== "LOBBY") return { ok: false, error: "Game already in progress." };
-    if (state.players.length >= MAX_PLAYERS) return { ok: false, error: "Room is full (6/6)." };
+    if (state.players.length >= MAX_PLAYERS) return { ok: false, error: "Room is full (8/8)." };
 
     const playerId = randId("p");
     const token = randId("tok") + randId("s");

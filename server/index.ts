@@ -33,7 +33,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (pathname === "/healthz") {
+  if (pathname === "/health" || pathname === "/healthz") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ ok: true, rooms: rm.rooms.size }));
     return;
