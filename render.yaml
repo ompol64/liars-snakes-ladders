@@ -4,5 +4,8 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build && npm run build:server
-    startCommand: npm start
-    healthCheckPath: /healthz
+    startCommand: node dist-server/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
