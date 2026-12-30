@@ -444,41 +444,48 @@ export default function App() {
       >
         <ConfettiBurst trigger={state.phase === "GAME_OVER"} mode="win" count={52} />
 
-        {/* Pass & Play privacy curtain: reveal only to the acting human, hidden from the shared screen. */}
+        {/* Pass & Play privacy curtain: reveal secret roll only to the acting human. */}
         {transportRef.current instanceof LocalTransport &&
           transportRef.current.isPassAndPlay() &&
-          pnpCurtain && curtainPlayerId && state && (
-          <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b18]/98">
-            <div className="text-center px-6">
-              <div className="w-16 h-16 rounded-full bg-white/[0.08] border border-white/20 flex items-center justify-center mx-auto mb-4 shadow-[0_0_40px_rgba(255,255,255,0.08)]">
-                <span className="text-4xl">🎲</span>
+          state &&
+          state.phase === "DECLARING" &&
+          (() => {
+            const activeP = state.players.find((p) => p.id === state.turn.playerId);
+            const needsCurtain = Boolean(
+              activeP && !activeP.isBot && (pnpCurtain === "declare" || curtainPlayerId !== state.turn.playerId)
+            );
+            if (!needsCurtain || !activeP) return null;
+            const parts = activeP.name.trim().split(/\s+/);
+            const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : activeP.name.slice(0, 2).toUpperCase();
+            return (
+              <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b18]">
+                <div className="text-center px-6">
+                  <div
+                    className="w-16 h-16 rounded-full border-2 border-white/30 flex items-center justify-center mx-auto mb-4 text-xl font-black text-white shadow-[0_0_40px_rgba(255,255,255,0.12)]"
+                    style={{ backgroundColor: activeP.avatarColor }}
+                  >
+                    {initials}
+                  </div>
+                  <div className="text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-1">
+                    Pass the device to
+                  </div>
+                  <div className="text-2xl font-black text-white mb-2">{activeP.name}</div>
+                  <p className="text-xs text-slate-300 mb-5 max-w-xs mx-auto">
+                    Everyone else look away before revealing the secret roll.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setCurtainPlayerId(activeP.id);
+                      setPnpCurtain(null);
+                    }}
+                    className="btn-tactile px-6 py-3 rounded-2xl bg-gradient-to-b from-amber-400 to-amber-500 border-b-4 border-amber-800 text-slate-950 font-black text-base tracking-wide shadow-[0_8px_22px_rgba(245,158,11,0.4)]"
+                  >
+                    Show My Roll
+                  </button>
+                </div>
               </div>
-              <div className="text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-1">
-                Pass to {state.players.find((p) => p.id === curtainPlayerId)?.name ?? "Player"}
-              </div>
-              <div className="text-lg font-black text-white mt-1 mb-3">
-                {pnpCurtain === "roll" ? "Roll now" : "Declare your claim"}
-              </div>
-              <button
-                onClick={() => {
-                  if (pnpCurtain === "roll") {
-                    send.send({ type: "ROLL_DIE" });
-                  } else {
-                    // Declare: use the currently selected claim if set, else actual roll
-                    send.send({ type: "DECLARE_ROLL", claimedRoll: selectedClaim ?? state.turn.actualRoll ?? 1 });
-                  }
-                  setPnpCurtain(null);
-                }}
-                className="btn-tactile py-3 rounded-2xl bg-gradient-to-b from-amber-400 to-amber-500 border-b-4 border-amber-800 text-slate-950 font-black text-base tracking-wide shadow-[0_8px_22px_rgba(245,158,11,0.4)]"
-              >
-                {pnpCurtain === "roll" ? "ROLL" : "DECLARE"}
-              </button>
-              <p className="text-[10px] text-slate-400 mt-3 max-w-xs mx-auto">
-                No peeking — hand the device back after your turn.
-              </p>
-            </div>
-          </div>
-        )}
+            );
+          })()}
 
         {state.phase === "LOBBY" || onlinePending ? (
           <Lobby
@@ -560,7 +567,11 @@ export default function App() {
               <div className="flex items-center justify-between mb-1.5 gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-mono text-[11px] font-extrabold tracking-wider uppercase px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-amber-300">
-                    {mode === "online" ? `ROOM ${state.roomCode}` : "SOLO"}
+                    {mode === "online"
+                      ? `ROOM ${state.roomCode}`
+                      : transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()
+                        ? "PASS & PLAY"
+                        : "SOLO"}
                   </span>
                   <span className="text-[11px] font-bold text-slate-400 truncate">
                     T{state.turnNumber} • {state.boardSize} sq
@@ -601,7 +612,7 @@ export default function App() {
                       }`}
                     >
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.avatarColor }} />
-                      <span>{p.name.split(" ")[0]}</span>
+                      <span>{/^Player\s+\d+$/i.test(p.name.trim()) ? p.name.trim() : /^(Greedy|Paranoid|Chaos)\s+/i.test(p.name.trim()) ? p.name.trim().split(/\s+/)[1] : p.name.split(" ")[0]}</span>
                       {isLeader && (
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="#fbbf24" aria-hidden="true">
                           <path d="M3 18L5 7l5 4 2-6 2 6 5-4 2 11z" />
@@ -703,16 +714,34 @@ export default function App() {
 
             <div className="shrink-0">
               <ActionBar
-                state={state}
-                localPlayerId={localPlayerId}
+                state={
+                  mode === "local" &&
+                  transportRef.current instanceof LocalTransport &&
+                  transportRef.current.isPassAndPlay() &&
+                  state.phase === "DECLARING" &&
+                  pnpCurtain !== "declare" &&
+                  curtainPlayerId === state.turn.playerId &&
+                  state.players.some((p) => p.id === state.turn.playerId && !p.isBot)
+                    ? (transportRef.current.getPlayerView(state.turn.playerId) ?? state)
+                    : state
+                }
+                localPlayerId={
+                  mode === "local" &&
+                  transportRef.current instanceof LocalTransport &&
+                  transportRef.current.isPassAndPlay() &&
+                  state.players.some((p) => p.id === state.turn.playerId && !p.isBot)
+                    ? state.turn.playerId
+                    : localPlayerId
+                }
                 selectedClaim={selectedClaim}
                 onSelectClaim={setSelectedClaim}
                 onRoll={() => {
+                  setSelectedClaim(null);
                   if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {
-                    // In pass-and-play the active human rolls on the shared screen;
-                    // the curtain then reveals their secret roll privately.
+                    const isBonus = state.turn.consecutiveSixes > 0;
                     send.send({ type: "ROLL_DIE" });
-                    setPnpCurtain("declare");
+                    setCurtainPlayerId(state.turn.playerId);
+                    setPnpCurtain(isBonus ? null : "declare");
                   } else {
                     send.send({ type: "ROLL_DIE" });
                   }
@@ -720,6 +749,8 @@ export default function App() {
                 onDeclare={(claimedRoll) => {
                   send.send({ type: "DECLARE_ROLL", claimedRoll });
                   setPnpCurtain(null);
+                  setCurtainPlayerId(null);
+                  setSelectedClaim(null);
                 }}
                 onCallCap={() => {
                   if (transportRef.current instanceof LocalTransport && transportRef.current.isPassAndPlay()) {

@@ -204,7 +204,7 @@ export default function ActionBar({
         (isMyTurn ? (
           <div className="flex items-center gap-3">
             <div className="flex-1 min-w-0">
-              <div className="text-xs font-black text-amber-300 uppercase tracking-wider">Your Turn</div>
+              <div className="text-xs font-black text-amber-300 uppercase tracking-wider">{isPassAndPlay && active ? `${active.name}'s Turn` : "Your Turn"}</div>
               <div className="text-xs text-slate-400 truncate">
                 Square #{active?.position ?? 1}
                 {state.turn.consecutiveSixes > 0 ? ` • Bonus roll (${state.turn.consecutiveSixes}/2)` : " • Roll secretly"}

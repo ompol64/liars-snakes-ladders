@@ -227,3 +227,31 @@ describe("Pass & Play 2–8 roster & per-bot removal", () => {
     expect(get().players.every((p) => p.position === 1)).toBe(true);
   });
 });
+
+describe("Pass & Play turn actor & secret reveal", () => {
+  it("rolls, keeps shared actualRoll hidden, exposes actor roll via getPlayerView, and declares", () => {
+    const t = new LocalTransport();
+    let shared: any = null;
+    t.onEvent((e) => {
+      if (e.type === "STATE_SYNC") shared = e.state;
+    });
+
+    t.configurePassAndPlay(3, 1);
+    t.send({ type: "START_GAME" });
+    expect(shared.phase).toBe("ROLLING");
+    expect(shared.turn.playerId).toBe("p1");
+
+    t.send({ type: "ROLL_DIE" });
+    expect(shared.phase).toBe("DECLARING");
+    expect(shared.turn.actualRoll).toBeUndefined();
+
+    const privateView = t.getPlayerView("p1");
+    expect(privateView).not.toBeNull();
+    expect(privateView!.turn.actualRoll).toBeGreaterThanOrEqual(1);
+    expect(privateView!.turn.actualRoll).toBeLessThanOrEqual(6);
+
+    t.send({ type: "DECLARE_ROLL", claimedRoll: privateView!.turn.actualRoll! });
+    expect(shared.phase).toBe("CHALLENGING");
+    expect(shared.turn.actualRoll).toBeUndefined();
+  });
+});
